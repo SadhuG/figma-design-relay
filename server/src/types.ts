@@ -10,6 +10,8 @@ export const LOOPBACK_HOST = "127.0.0.1";
 export const GUARDED_RPC_PATH = "/rpc/v15";
 /** The same for what 0.15.2 added and 0.15.1 strips. */
 export const GUARDED_RPC_PATH_0_15_2 = "/rpc/v15.2";
+/** The same for what 0.19.0 added and 0.18 strips. */
+export const GUARDED_RPC_PATH_0_19 = "/rpc/v19";
 /** Calls carrying a requestKey, and the job tools: a leader without jobs could run a retry twice. */
 export const RPC_JOBS_PATH = "/rpc/jobs";
 /** Requests pinned to a plugin session (`exact` plus `session`). */

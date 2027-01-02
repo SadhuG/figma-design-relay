@@ -218,7 +218,7 @@ The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
 ## Available tools
 
-Your AI tool picks these itself; you don't need to know their names. There are 102.
+Your AI tool picks these itself; you don't need to know their names. There are 103.
 
 | For                  | Tools                                                                                                                                                                                                                                                            |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -228,7 +228,7 @@ Your AI tool picks these itself; you don't need to know their names. There are 1
 | Screenshots          | `get_screenshot`, `save_screenshots`                                                                                                                                                                                                                             |
 | Checking layouts     | `check_layout`, `find_free_space`                                                                                                                                                                                                                                |
 | Creating             | `create_page`, `create_frame`, `create_section`, `create_text`, `create_shape`, `create_image`, `create_svg`, `import_html_layers`                                                                                                                               |
-| Styling              | `set_text_content`, `set_text_properties`, `set_node_properties`, `set_solid_fill`, `set_gradient_fill`, `set_effects`, `set_stroke_properties`, `set_auto_layout`, `set_node_visibility`, `set_image_fill`, `clear_paints`                                      |
+| Styling              | `set_text_content`, `set_text_properties`, `set_node_properties`, `set_solid_fill`, `set_gradient_fill`, `set_pattern_fill`, `set_effects`, `set_stroke_properties`, `set_auto_layout`, `set_node_visibility`, `set_image_fill`, `clear_paints`                  |
 | Arranging            | `duplicate_nodes`, `duplicate_with_offset`, `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `fit_to_content`, `reparent_nodes`, `group_nodes`, `ungroup_node`, `set_node_constraints`, `set_layout_sizing` |
 | Deleting             | `delete_nodes`                                                                                                                                                                                                                                                   |
 | Moving around        | `set_selection`, `scroll_and_zoom_into_view`                                                                                                                                                                                                                     |

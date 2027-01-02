@@ -25,8 +25,8 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set(
   remove_animation_style remove_manual_keyframe_track render_diagram reparent_nodes run_script
   run_script_fonts script_helpers scroll_and_zoom_into_view set_auto_layout set_effects
   set_flow_starting_points set_gradient_fill set_image_fill set_instance_properties
-  set_layout_sizing set_node_constraints set_node_properties set_node_visibility set_reactions
-  set_selection set_solid_fill set_stroke_properties set_text_content set_text_properties
+  set_layout_sizing set_node_constraints set_node_properties set_node_visibility set_pattern_fill
+  set_reactions set_selection set_solid_fill set_stroke_properties set_text_content set_text_properties
   set_timeline_duration set_variable_mode ungroup_node update_style update_variable_collection
   update_variables`.split(/\s+/)
 );

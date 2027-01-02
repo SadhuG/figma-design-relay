@@ -1,5 +1,5 @@
 import { getLayoutTree } from "./layout-tree";
-import { applyPaint } from "./appearance/fills";
+import { applyPaint, writePaints } from "./appearance/fills";
 import { solidPaint } from "./appearance/paints";
 import { isFigJam } from "./figma/editor";
 import { getSceneNodeById, isSceneNode, supportsChildren } from "./figma/lookup";
@@ -984,7 +984,7 @@ const handlers = {
       const below = () => fillsBelowImage(target, params.replaceFills === true);
       below();
       const image = await getImage();
-      target.fills = [...below(), paintWith(image)];
+      await writePaints(target, [...below(), paintWith(image)], "fill");
       return { ...named(target), nodeType: target.type, ...answer(image) };
     }
 

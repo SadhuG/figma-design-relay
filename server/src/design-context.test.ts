@@ -12,7 +12,7 @@ const node = (id: string, name: string, more: object = {}): any => ({
   ...more,
 });
 const card = node("1:1", "Card", {
-  styles: { fills: [{ type: "SOLID", color: "#101820" }] },
+  styles: { fills: [{ type: "SOLID", color: "#101820", boundVariables: { color: "V:1" } }] },
   design: {
     boundVariables: [{ property: "fills[0]", variableId: "V:1", variableName: "color/surface" }],
   },

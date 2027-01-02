@@ -510,6 +510,24 @@ test("create_image fills a target by hash, asks for unknown bytes, checks the pa
   expect(rectangles).toBe(0);
 });
 
+test("create_image keeps the pattern under it, which Figma's fills setter refuses", async () => {
+  const pattern = { type: "PATTERN", sourceNodeId: "2:1" };
+  let fills: any[] = [pattern];
+  const setFillsAsync = async (paints: any[]) => void (fills = paints);
+  const target = layer("7:1", "RECTANGLE", { setFillsAsync });
+  Object.defineProperty(target, "fills", {
+    get: () => fills,
+    set: (paints: any[]) => {
+      if (paints.some(({ type }) => type === "PATTERN")) throw new Error("in set_fills: refused");
+      fills = paints;
+    },
+  });
+  const getSizeAsync = async () => ({ width: 10, height: 10 });
+  api.getImageByHash = (hash: string) => ({ hash, getSizeAsync });
+  await ok("create_image", { imageHash: "abc", targetNodeId: "7:1" });
+  expect(fills).toEqual([pattern, { type: "IMAGE", imageHash: "abc", scaleMode: "FILL" }]);
+});
+
 const translate = (x: number, y: number) => [
   [1, 0, x],
   [0, 1, y],

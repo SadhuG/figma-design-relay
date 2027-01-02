@@ -10,6 +10,54 @@ const mapping = { component: "Button", importPath: "./Button", file: "ui/Button.
 const ends = { startNodeId: "1:1", endNodeId: "1:2" };
 const spot = { width: 10, height: 10 };
 
+const shadow = { type: "DROP_SHADOW", color: "#000000", offset: { x: 0, y: 4 }, radius: 8 };
+const noise = { type: "NOISE", noiseType: "MONOTONE", color: "#000", noiseSize: 2, density: 0.5 };
+const texture = { type: "TEXTURE", noiseSize: 3, radius: 10, clipToShape: true };
+const glass = {
+  ...{ type: "GLASS", radius: 6, depth: 40, refraction: 0.9, dispersion: 0.3 },
+  ...{ lightIntensity: 0.8, lightAngle: -45 },
+};
+const fade = {
+  ...{ type: "LAYER_BLUR", blurType: "PROGRESSIVE", startRadius: 0, radius: 20 },
+  ...{ startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } },
+};
+const without = ({ ...fields }: Params, key: string) => (delete fields[key], fields);
+/** The effects every effect setter takes, and what it refuses with the field it names. */
+const EFFECTS = {
+  keeps: [
+    [],
+    [
+      { type: "LAYER_BLUR", radius: 4 },
+      { type: "BACKGROUND_BLUR", radius: 4, visible: false },
+    ],
+    [shadow, { ...shadow, type: "INNER_SHADOW", opacity: 0.2, spread: -2, blendMode: "SCREEN" }],
+    [{ ...shadow, showShadowBehindNode: false, boundVariables: { color: "VariableID:1:2" } }],
+    [fade, { ...glass, visible: false }, texture],
+    [noise, { ...noise, noiseSizeVector: { x: 2, y: 5 }, noiseSize: 100, opacity: 0.4 }],
+    [{ ...noise, noiseType: "DUOTONE", secondaryColor: "#ffffff", secondaryOpacity: 0.5 }],
+    [{ ...without(noise, "color"), noiseType: "MULTITONE", opacity: 0.5, colorOpacity: 0.4 }],
+    [{ type: "SHADER", id: "S:1", properties: { "1:0": 0.5 } }],
+  ],
+  refuses: [
+    [[without(shadow, "color")], "effects.0.color is required"],
+    [[without(glass, "refraction")], "effects.0.refraction is required"],
+    [[shadow, { ...glass, refraction: 1.2 }], "effects.1.refraction"],
+    [[{ ...glass, depth: 101 }], "effects.0.depth: Figma cuts this to 100"],
+    [[{ ...noise, noiseSize: 101 }], "effects.0.noiseSize: Figma cuts this to 100"],
+    [[{ ...noise, density: 1.1 }], "effects.0.density"],
+    [[without(noise, "color")], "effects.0.color is required"],
+    [[without(noise, "noiseType")], "effects.0.noiseType is required"],
+    [[{ ...noise, noiseType: "DUOTONE" }], "effects.0.secondaryColor is required"],
+    [[{ ...noise, noiseType: "MULTITONE" }], "effects.0.opacity is required"],
+    [[without(fade, "endOffset")], "effects.0.endOffset is required"],
+    [[without(texture, "clipToShape")], "effects.0.clipToShape is required"],
+    [[{ type: "SHADER" }], "effects.0.id is required"],
+    [[glass, shadow, glass], "effects.2.type: A layer takes one GLASS effect"],
+    [[texture, texture], "effects.1.type: A layer takes one TEXTURE effect"],
+    [[{ type: "HOLOGRAM", unsupported: true }], "effects.0.type: The relay can't write HOLOGRAM"],
+  ] as Array<[object[], string]>,
+};
+
 /**
  * Params on their way from a follower to the plugin: what arrives unchanged, and what is refused
  * (with what the refusal mentions). Both lists sit just inside and just outside each limit.
@@ -301,6 +349,39 @@ const RPC: Array<{
     tool: "create_variable_collection",
     refuses: [[{}, "create_variable_collection: name is required"]],
   },
+  ...[
+    { tool: "set_effects", ids: ["1:2"], base: {} },
+    { tool: "create_effect_style", base: { name: "Card" } },
+    { tool: "update_style", base: { style: "Card" } },
+  ].map((call) => ({
+    ...call,
+    keeps: EFFECTS.keeps
+      .filter((effects) => effects.length > 0 || call.tool !== "create_effect_style")
+      .map((effects) => ({ effects })),
+    refuses: EFFECTS.refuses.map(([effects, says]): [Params, string] => [{ effects }, says]),
+  })),
+  {
+    tool: "set_pattern_fill",
+    ids: ["1:2", "1:3"],
+    base: { sourceNodeId: "1:9" },
+    keeps: [
+      {},
+      {
+        ...{ tileType: "VERTICAL_HEXAGONAL", scale: 0.01, spacing: { x: -0.5, y: 2 } },
+        ...{ horizontalAlign: "END", verticalAlign: "CENTER", opacity: 0, target: "stroke" },
+      },
+    ],
+    refuses: [
+      [{ sourceNodeId: undefined }, "sourceNodeId is required"],
+      [{ sourceNodeId: "Dot" }, "sourceNodeId"],
+      [{ scale: 0.009 }, "scale: Figma raises this to 0.01"],
+      [{ scale: 21 }, "scale: Figma cuts this to 20"],
+      [{ spacing: { x: 0, y: -0.6 } }, "spacing.y: Figma raises this to -0.5"],
+      [{ spacing: { x: 21, y: 0 } }, "spacing.x: Figma cuts this to 20"],
+      [{ tileType: "BRICK" }, "tileType"],
+    ],
+  },
+  { tool: "set_pattern_fill", base: { sourceNodeId: "1:9" }, refuses: [[{}, "nodeId or nodeIds"]] },
   { tool: "not_a_real_tool", keeps: [{ anything: 1 }] },
 ];
 

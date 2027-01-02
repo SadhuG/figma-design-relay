@@ -287,6 +287,21 @@ test("create_effect_style converts each effect", async () => {
   });
 });
 
+test("an effect style refuses a variable that doesn't exist, and nothing changes", async () => {
+  const blur = { type: "LAYER_BLUR" as const, radius: 4 };
+  const lost = [{ ...blur, boundVariables: { radius: "VariableID:9:9" } }];
+  const says = 'effects.0.boundVariables.radius: no variable has the id "VariableID:9:9"';
+  await expect(
+    createEffectStyle({ nodeIds: [], params: { name: "Lost", effects: lost } })
+  ).rejects.toThrow(says);
+  expect(styles).toEqual([]);
+  await createEffectStyle({ nodeIds: [], params: { name: "Soft", effects: [blur] } });
+  await expect(
+    updateStyle({ nodeIds: [], params: { style: "Soft", name: "Softer", effects: lost } })
+  ).rejects.toThrow(says);
+  expect(styles).toMatchObject([{ name: "Soft", effects: [blur] }]);
+});
+
 describe("update_style", () => {
   test("updates a text style found by name and returns the previous values", async () => {
     await createTextStyle({

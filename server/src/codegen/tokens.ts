@@ -6,7 +6,14 @@ export interface SerializedNode {
   /** In place of `children`, on a container cut at the serializer's depth limit. */
   childCount?: number;
   styles?: {
-    fills?: Array<{ type?: string; color?: string }>;
+    fills?:
+      | Array<{
+          type?: string;
+          color?: string;
+          unsupported?: boolean;
+          boundVariables?: Record<string, string>;
+        }>
+      | "mixed";
     autoLayout?: { direction?: string; gap?: number };
     padding?: { top: number; right: number; bottom: number; left: number };
     cornerRadius?: number | string;

@@ -184,6 +184,7 @@ const DESIGN_SYSTEM: Array<
   ["set_flow_starting_points", {}, { flows: [{ nodeId: "1:2", name: "Main" }] }],
   ["set_layout_sizing", { nodeId: "1:2" }, { horizontal: "FILL" }],
   ["clear_paints", { nodeIds: ["1:2"] }, { target: "stroke" }],
+  ["set_pattern_fill", { nodeIds: ["1:2", "1:3"] }, { sourceNodeId: "1:9", scale: 0.5 }],
   ["set_stroke_properties", { nodeId: "1:2" }, { strokeRightWeight: 1 }],
 ];
 for (const [tool, ids, params] of DESIGN_SYSTEM) {
@@ -507,9 +508,9 @@ describe("list_files", () => {
 describe("what an agent is told", () => {
   const sentences = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z`])/);
 
-  test("all 102 tools are registered, each with its description", () => {
+  test("all 103 tools are registered, each with its description", () => {
     expect([...tools.keys()].sort()).toEqual(Object.keys(TOOL_DESCRIPTIONS).sort());
-    expect(tools.size).toBe(102);
+    expect(tools.size).toBe(103);
     for (const { description } of tools.values()) expect(description.length).toBeGreaterThan(20);
   });
 

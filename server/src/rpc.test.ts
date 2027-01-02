@@ -70,7 +70,14 @@ describe("the leader's /rpc", () => {
   test("listens on this machine only, and refuses what a web page could send", async () => {
     const { leader, post, url } = await relayWith();
     expect(leader.address()!.address).toBe("127.0.0.1");
-    for (const route of ["/rpc", "/rpc/v15", "/rpc/v15.2", "/rpc/pinned", "/rpc/jobs"]) {
+    for (const route of [
+      "/rpc",
+      "/rpc/v15",
+      "/rpc/v15.2",
+      "/rpc/v19",
+      "/rpc/pinned",
+      "/rpc/jobs",
+    ]) {
       const call = { tool: "list_files" };
       expect((await post(route, call, { Origin: "https://evil.example" })).status).toBe(403);
       expect((await post(route, call, { "Content-Type": "text/plain" })).status).toBe(415);
@@ -114,6 +121,36 @@ describe("the leader's /rpc", () => {
       setTimeout(() => req.end(body.subarray(cut)), 30);
     });
     expect(plugin.received[0].params.text).toBe(text);
+  });
+
+  test("every field of an effect reaches the plugin through a follower", async () => {
+    const { follower, plugin } = await relayWith({ pluginVersion: VERSION });
+    const common = { visible: false, boundVariables: { radius: "VariableID:1:2" } };
+    const size = { noiseSize: 2, noiseSizeVector: { x: 2, y: 5 } };
+    const at = { x: 0, y: 1 };
+    const effects = [
+      {
+        ...{ type: "DROP_SHADOW", color: "#000000", opacity: 0.4, offset: at, radius: 8 },
+        ...{ spread: 1, blendMode: "MULTIPLY", showShadowBehindNode: false, ...common },
+      },
+      {
+        ...{ type: "LAYER_BLUR", blurType: "PROGRESSIVE", startRadius: 0, radius: 9 },
+        ...{ startOffset: at, endOffset: at, ...common },
+      },
+      {
+        ...{ type: "NOISE", noiseType: "DUOTONE", color: "#000000", opacity: 1, density: 0.5 },
+        ...{ secondaryColor: "#ffffff", secondaryOpacity: 0.5, ...size, ...common },
+      },
+      { type: "NOISE", noiseType: "MULTITONE", opacity: 0.5, colorOpacity: 1, density: 1, ...size },
+      { type: "TEXTURE", ...size, radius: 1, clipToShape: false, ...common },
+      {
+        ...{ type: "GLASS", radius: 6, depth: 40, refraction: 0.9, dispersion: 0.3 },
+        ...{ lightIntensity: 0.8, lightAngle: 45, ...common },
+      },
+      { type: "SHADER", id: "S:1", properties: { "1:0": { r: 1 } }, ...common },
+    ];
+    await follower.sendWithParams("set_effects", ["1:1"], { effects }, "k-a");
+    expect(plugin.received[0].params).toEqual({ effects });
   });
 
   test("a tool that runs in the MCP process, or bad params, is refused unsent", async () => {
@@ -353,6 +390,9 @@ describe("what a follower asks of the leader", () => {
       ["/rpc", "save_screenshots", { items: [kept] }],
       ["/rpc/v15.2", "save_screenshots", { items: [kept, { ...kept, overwrite: true }] }],
       ["/rpc/v15.2", "save_screenshots", { items: [{ ...kept, overwrite: true }] }, pinned],
+      ["/rpc", "create_effect_style", { effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
+      ["/rpc/v19", "create_effect_style", { effects: [{ type: "GLASS", radius: 4 }] }],
+      ["/rpc/v19", "set_effects", { effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
       ["/rpc/jobs", "run_script", { code: "1", requestKey: "k" }],
       ["/rpc/jobs", "get_job", { jobId: "j" }],
       ["/rpc/pinned", "get_node", undefined, { session: "s1" }],
@@ -421,6 +461,9 @@ describe("a leader older than the call", () => {
     }
     expect(await refused("set_stroke_properties", { strokeRightWeight: 6 })).toContain(
       "older than 0.15.2"
+    );
+    expect(await refused("set_effects", { effects: [{ type: "DROP_SHADOW" }] })).toContain(
+      "older than 0.19.0"
     );
     expect(await refused("get_node", undefined, { exact: true, session: "s1" })).toContain(
       "cannot hold this request to the plugin session"

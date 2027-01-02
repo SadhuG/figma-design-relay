@@ -473,37 +473,107 @@ const oneUnitEach = (value: Fields, ctx: z.RefinementCtx): void => {
   }
 };
 
+const point = (about: string) =>
+  z.object({ x: z.number(), y: z.number() }).optional().describe(about);
+/** 0 to 100, where Figma silently cuts what is over. */
+const upTo100 = (about: string) =>
+  z.number().min(0).max(100, "Figma cuts this to 100").optional().describe(about);
+
+/** What each effect needs besides its type. */
+const EFFECT_NEEDS = {
+  DROP_SHADOW: ["color", "offset", "radius"],
+  INNER_SHADOW: ["color", "offset", "radius"],
+  LAYER_BLUR: ["radius"],
+  BACKGROUND_BLUR: ["radius"],
+  NOISE: ["noiseType", "noiseSize", "density"],
+  TEXTURE: ["noiseSize", "radius", "clipToShape"],
+  GLASS: ["radius", "depth", "refraction", "dispersion", "lightIntensity", "lightAngle"],
+  SHADER: ["id"],
+};
+type EffectType = keyof typeof EFFECT_NEEDS;
+const effectType = () =>
+  z
+    .enum(Object.keys(EFFECT_NEEDS) as [EffectType, ...EffectType[]], {
+      errorMap: (issue, ctx) =>
+        issue.code === "invalid_enum_value"
+          ? {
+              message: `The relay can't write ${String(issue.received)} effects. Change this layer's effects with run_script, which can keep it, or leave it out to remove it. Known types: ${issue.options.join(", ")}`,
+            }
+          : { message: ctx.defaultError },
+    })
+    .describe("Effect type");
+
 const effects = () =>
   z.array(
     z.object({
-      type: words("DROP_SHADOW INNER_SHADOW LAYER_BLUR BACKGROUND_BLUR").describe("Effect type"),
-      color: hex("Required for shadow effects"),
-      opacity: zeroToOne("Shadow alpha 0..1 (default 1)"),
-      offset: z
-        .object({ x: z.number(), y: z.number() })
-        .optional()
-        .describe("Required for shadow effects"),
-      radius: atLeast0("Required blur radius"),
+      type: effectType(),
+      color: hex("Shadows and noise: required (MULTITONE noise defaults to black)"),
+      opacity: zeroToOne(
+        "Alpha of color (default 1). For MULTITONE noise, the effect's own opacity, required"
+      ),
+      offset: point("Shadows: required"),
+      radius: atLeast0(
+        "Shadows, blurs, TEXTURE, GLASS (its frost): required. In a progressive blur, the end radius"
+      ),
       spread: number(
         "Expand/contract distance (default 0). Only honored on rects/ellipses, or on frames/components/instances with visible fills and clipsContent."
       ),
       blendMode: choice(
         "PASS_THROUGH NORMAL DARKEN MULTIPLY LINEAR_BURN COLOR_BURN LIGHTEN SCREEN LINEAR_DODGE COLOR_DODGE OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE EXCLUSION HUE SATURATION COLOR LUMINOSITY",
-        "Default NORMAL"
+        "Shadows only (default NORMAL)"
       ),
+      showShadowBehindNode: flag(
+        "DROP_SHADOW: show the shadow through a see-through layer (default true)"
+      ),
+      blurType: choice(
+        "NORMAL PROGRESSIVE",
+        "Blurs: PROGRESSIVE fades across the layer and needs startRadius, startOffset and endOffset (default NORMAL)"
+      ),
+      startRadius: atLeast0("Progressive blur: radius where it starts"),
+      startOffset: point("Progressive blur: where it starts, 0..1 across the layer"),
+      endOffset: point("Progressive blur: where it ends, 0..1 across the layer"),
+      noiseType: choice("MONOTONE DUOTONE MULTITONE", "NOISE: required"),
+      noiseSize: upTo100("NOISE and TEXTURE: required"),
+      noiseSizeVector: point("NOISE and TEXTURE: uneven size; its x must equal noiseSize"),
+      density: zeroToOne("NOISE: required"),
+      secondaryColor: hex("DUOTONE noise: required"),
+      secondaryOpacity: zeroToOne("Alpha of secondaryColor (default 1)"),
+      colorOpacity: zeroToOne("MULTITONE noise: alpha of color (default 1)"),
+      clipToShape: flag("TEXTURE: required"),
+      depth: upTo100("GLASS: required"),
+      refraction: zeroToOne("GLASS: required"),
+      dispersion: zeroToOne("GLASS: required"),
+      lightIntensity: zeroToOne("GLASS: required"),
+      lightAngle: number("GLASS: required, in degrees"),
+      id: text("SHADER: required, the id of a shader already used in the file"),
+      properties: record().optional().describe("SHADER: its settings, as get_node gives them"),
       visible: flag("Default true"),
+      boundVariables: z
+        .record(filled())
+        .optional()
+        .describe('Variable ids by field, e.g. { "radius": "VariableID:1:2" }'),
     })
   );
-/** What an effect's type requires, named by its path. */
+/** What an effect's type requires, named by its path, and the kinds a layer takes one of. */
 const checkEffects = (value: { effects?: Fields[] }, ctx: z.RefinementCtx): void =>
-  value.effects?.forEach((effect, index) => {
-    const needed = String(effect.type).endsWith("SHADOW")
-      ? ["color", "offset", "radius"]
-      : ["radius"];
+  value.effects?.forEach((effect, index, all) => {
+    const { type, noiseType } = effect;
+    const needed = [...EFFECT_NEEDS[type as EffectType]];
+    if (type === "NOISE") needed.push(noiseType === "MULTITONE" ? "opacity" : "color");
+    if (noiseType === "DUOTONE") needed.push("secondaryColor");
+    if (effect.blurType === "PROGRESSIVE") needed.push("startRadius", "startOffset", "endOffset");
     for (const field of needed.filter((key) => effect[key] === undefined)) {
       ctx.addIssue({ code: "custom", message: "Required", path: ["effects", index, field] });
     }
+    const first = all.findIndex((other) => other.type === type);
+    if ((type === "GLASS" || type === "TEXTURE") && first !== index) {
+      const message = `A layer takes one ${type} effect; effects.${first} is one already`;
+      ctx.addIssue({ code: "custom", message, path: ["effects", index, "type"] });
+    }
   });
+
+const patternGap = () =>
+  z.number().min(-0.5, "Figma raises this to -0.5").max(20, "Figma cuts this to 20");
 
 const gradientTransform = () =>
   z
@@ -1092,7 +1162,7 @@ export const toolInputSchemas = {
   }).superRefine(oneUnitEach),
   create_effect_style: tool({
     ...newStyle(),
-    effects: effects().min(1).describe("Shadows and blurs, as accepted by set_effects"),
+    effects: effects().min(1).describe("The effects, as accepted by set_effects"),
   }).superRefine(checkEffects),
   update_style: tool({
     style: styleRef(),
@@ -1170,10 +1240,32 @@ export const toolInputSchemas = {
     opacity: zeroToOne("Overall paint opacity (default 1)"),
     target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
   }),
+  set_pattern_fill: tool({
+    ...targets(),
+    sourceNodeId: nodeId("The layer to repeat, in this file"),
+    tileType: choice(
+      "RECTANGULAR HORIZONTAL_HEXAGONAL VERTICAL_HEXAGONAL",
+      "How the copies are laid out (default RECTANGULAR)"
+    ),
+    scale: z
+      .number()
+      .min(0.01, "Figma raises this to 0.01")
+      .max(20, "Figma cuts this to 20")
+      .optional()
+      .describe("Size of each copy: 0.5 is half the source's (default 1)"),
+    spacing: z
+      .object({ x: patternGap(), y: patternGap() })
+      .optional()
+      .describe("Gap between copies, as a fraction of one: 0.1 is 10% (default 0, 0)"),
+    horizontalAlign: choice("START CENTER END", "Where the copies start from (default START)"),
+    verticalAlign: choice("START CENTER END", "The same, top to bottom (default START)"),
+    opacity: zeroToOne("Pattern opacity (default 1)"),
+    target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
+  }).refine(...hasTarget),
   set_effects: tool({
     nodeId: nodeId("The node ID to update"),
     effects: effects().describe(
-      "Full replacement list of effects. Pass [] to clear all effects. Each entry is a drop/inner shadow or a layer/background blur."
+      "The whole new list, each entry as get_node's styles.effects gives it. An effect left out is removed; [] removes them all."
     ),
   }).superRefine(checkEffects),
   set_stroke_properties: tool({
