@@ -92,7 +92,7 @@ Phase 1 merged into `dev`.
       deleted layer's id (one line, no error). Recorded in
       `docs/reference/2027-01-02-script-screenshot-live-check.md`.
 - [x] **Step 2:** docs: `docs/guides/run-script.md`, `docs/guides/agent-guide.md`, README's row.
-- [ ] **Step 3: `finish-task`** for 0.17.0.
+- [x] **Step 3: `finish-task`** for 0.17.0.
 
 ## Acceptance
 

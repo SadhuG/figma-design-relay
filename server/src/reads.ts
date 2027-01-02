@@ -5,7 +5,7 @@
  * handles a type that is in neither list.
  */
 export const READ_REQUESTS: ReadonlySet<string> = new Set(
-  `check_layout find_free_space get_context_for_code_connect get_design_context get_document
+  `check_layout find_free_space find_layers get_context_for_code_connect get_design_context get_document
   get_layout_tree get_libraries get_metadata get_motion_styles get_node get_node_motion
   get_prototype_connections get_screenshot get_selection get_styles get_variable_defs list_fonts
   search_design_system trace_prototype_flow whoami`.split(/\s+/)

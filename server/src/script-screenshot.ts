@@ -95,7 +95,7 @@ export async function scriptPictures(
     content.some((block) => "text" in block && block.text.startsWith("No nodes to export."));
   if (isError && !noneFound) {
     const nodeIds = JSON.stringify(ids).replaceAll(",", ", ");
-    const line = `The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ${nodeIds}. Do not run the script again.`;
+    const line = `The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ${nodeIds}. First check that the same file is open: a copy of it can take its key. Do not run the script again.`;
     return [textBlock(line), ...missing];
   }
   const gone = noneFound ? ids : ids.filter((id) => !shown.includes(id));

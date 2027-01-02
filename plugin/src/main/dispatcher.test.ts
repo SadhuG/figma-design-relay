@@ -1550,6 +1550,108 @@ test("find_free_space sees top-level boxes only, and refuses a layer on another 
   expect(await refusal("find_free_space", near)).toMatch(/another page/);
 });
 
+test("find_layers looks in the current page, one layer or every page", async () => {
+  const title = (id: string) => layer(id, "TEXT", { characters: "Get started" });
+  const home = usePage("7:0", {
+    name: "Home",
+    children: [layer("7:1", "FRAME", { children: [title("7:2")] }), title("7:3")],
+  });
+  let ready = false;
+  const second = layer("8:0", "PAGE", { name: "Second", children: [title("8:1")] });
+  const { children } = second;
+  Object.defineProperty(second, "children", {
+    get: () => (ready ? children : expect.unreachable()),
+  });
+  second.loadAsync = async () => void (ready = true);
+  api.root = { ...api.root, children: [home, second] };
+  const found = async (params: object, nodeIds?: string[]) => {
+    const { layers, total, ...rest } = await ok("find_layers", params, nodeIds);
+    expect(total).toBe(layers.length);
+    return [layers.map(({ id }: any) => id), rest];
+  };
+  const whole = { truncated: false };
+  const query = { text: "get started" };
+  const root = (id: string, name: string, type = "PAGE") => ({ root: { id, name, type } });
+  expect(await found(query)).toEqual([["7:2", "7:3"], { ...root("7:0", "Home"), ...whole }]);
+  expect(await found({}, ["7:1"])).toEqual([
+    ["7:2"],
+    { ...root("7:1", "Box 7:1", "FRAME"), ...whole },
+  ]);
+  // A page that isn't loaded is loaded first.
+  expect(await found({}, ["8:0"])).toEqual([["8:1"], { ...root("8:0", "Second"), ...whole }]);
+  ready = false;
+  expect(await found({ ...query, allPages: true })).toEqual([
+    ["7:2", "7:3", "8:1"],
+    { pageCount: 2, ...whole },
+  ]);
+});
+
+test("find_layers says how to find a real id, and refuses the whole document as a root", async () => {
+  api.getNodeByIdAsync = async () => null;
+  expect(await refusal("find_layers", {}, ["9:9"])).toMatch(/9:9 not found.*find_layers/);
+  api.getNodeByIdAsync = async () => ({ id: "0:0", type: "DOCUMENT" });
+  expect(await refusal("find_layers", {}, ["0:0"])).toContain("allPages");
+});
+
+test("find_layers sees hidden layers inside instances, which Dev Mode skips", async () => {
+  api.skipInvisibleInstanceChildren = true;
+  const hiddenText = layer("I7:2;7:3", "TEXT", { visible: false, characters: "Get started" });
+  // As in Figma, reading anything on a skipped layer throws. (`then` is the await's own check.)
+  const inner = new Proxy(hiddenText, {
+    get: (node, key) =>
+      api.skipInvisibleInstanceChildren && key !== "then"
+        ? expect.unreachable("skipped layer")
+        : node[key],
+  });
+  const instance = layer("7:2", "INSTANCE");
+  Object.defineProperty(instance, "children", {
+    get: () => (api.skipInvisibleInstanceChildren ? [] : [inner]),
+  });
+  usePage("7:0", { children: [instance] });
+  instance.findOne = (wanted: (node: any) => boolean) => instance.children.find(wanted) ?? null;
+  // Figma's own lookup reads the setting after the call has returned, so it never finds the layer.
+  api.getNodeByIdAsync = async (id: string) => (id === "7:2" ? instance : null);
+  // A script running beside it keeps its own setting whenever the search waits for Figma.
+  const seen: boolean[] = [];
+  const note = async () => void seen.push(await Promise.resolve(api.skipInvisibleInstanceChildren));
+  api.currentPage.loadAsync = async () => {
+    await null;
+    await note();
+  };
+  instance.getMainComponentAsync = async () => {
+    await null;
+    await note();
+    return null;
+  };
+  expect((await ok("find_layers", { text: "get" })).total).toBe(1);
+  await ok("find_layers", { types: ["INSTANCE"], details: true });
+  expect(seen).toEqual([true, true, true]);
+  const { root } = await ok("find_layers", {}, ["I7:2;7:3"]);
+  expect(root).toMatchObject({ id: "I7:2;7:3", type: "TEXT" });
+  expect(await refusal("find_layers", {}, ["I7:2;9:9"])).toContain("I7:2;9:9 not found");
+  // A script can turn the setting on while Figma is looking the layer up.
+  api.skipInvisibleInstanceChildren = false;
+  const lookUp = api.getNodeByIdAsync;
+  api.getNodeByIdAsync = async (id: string) => {
+    api.skipInvisibleInstanceChildren = true;
+    return lookUp(id);
+  };
+  expect((await ok("find_layers", {}, ["I7:2;7:3"])).root.id).toBe("I7:2;7:3");
+  // An id from another file can start with the id of a layer that is no instance here.
+  api.getNodeByIdAsync = async (id: string) => (id === "7:9" ? layer("7:9") : null);
+  expect(await refusal("find_layers", {}, ["I7:9;7:3"])).toContain("I7:9;7:3 not found");
+  expect(api.skipInvisibleInstanceChildren).toBe(true);
+});
+
+test("find_layers answers while a script still runs", async () => {
+  usePage("7:0", { children: [layer("7:1")] });
+  const running = script("busy", HOLD("release"));
+  await until(() => g.release);
+  expect((await ok("find_layers", {})).total).toBe(1);
+  g.release();
+  await running;
+});
+
 test("check_layout never pauses for progress, so a throttled tab cannot slow it", async () => {
   const children = Array.from({ length: 300 }, (_, i) => layer(`1:${i + 2}`));
   layer("1:1", "FRAME", { layoutMode: "NONE", width: 100, height: 100, children });
