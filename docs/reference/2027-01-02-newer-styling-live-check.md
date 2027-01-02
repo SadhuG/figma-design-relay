@@ -4,8 +4,8 @@
 
 ## Setup
 
-- **Candidate:** branch `fix/newer-styling` at `e7b8e563`. `plugin/dist/code.js` has SHA-256
-  `430e4f83110eb709200374c6017137b799f824218f8cd0ef5fb77f35e3f81153`.
+- **Candidate:** branch `fix/newer-styling` at `e8af4e5f`, after the first review round. `plugin/dist/code.js` has SHA-256
+  `6a283129a81c62f9db46ccc61b7bc48736f37c3aec2fabc41a07c7a96412e1f7`.
 - **Relay:** the candidate's own leader on 127.0.0.1:2002, every call through a follower. The Dev
   plugin (**Dev: newer-styling, port 2002**) was started in each file.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -32,12 +32,13 @@ bound to a variable, one with its colour bound, a hidden glass beside a blur, an
 effect style. `previousEffects` put back a cleared list, and `previousStyleId` named the style that was
 unlinked.
 
-| Variables in an effect                              | Result                            |
-| --------------------------------------------------- | --------------------------------- |
-| A name, or an id no variable has                    | Refused, the layer is unchanged   |
-| A colour variable on a radius                       | Refused, the layer is unchanged   |
-| The same in `create_effect_style` or `update_style` | Refused, no style made or changed |
-| A deleted variable the layer still holds            | Written back as it was            |
+| Variables in an effect                              | Result                                                 |
+| --------------------------------------------------- | ------------------------------------------------------ |
+| A name, or an id no variable has                    | Refused, the layer is unchanged                        |
+| A colour variable on a radius                       | Refused, the layer is unchanged                        |
+| The same in `create_effect_style` or `update_style` | Refused, no style made or changed                      |
+| A deleted variable the layer still holds            | Written back as it was                                 |
+| That variable moved to another kind of blur         | Taken: Figma still finds it, and keeps the radius sent |
 
 ## Patterns
 
@@ -57,6 +58,12 @@ unlinked.
 Two layers with a plain and a bound fill, in both orders. Each bound fill names its variable and the
 plain one doesn't. Code output gave each colour its own token, in `css`, `react` and `html`.
 
+## An older plugin
+
+A test client that reports plugin 0.18.0 was connected. `set_effects` and `update_style` with a plain
+shadow were refused and never reached it: its reads leave glass out, so the new list could delete it.
+`create_effect_style` with the same shadow, which replaces nothing, was sent.
+
 ## Other editors
 
 In FigJam and in Slides, `get_node` reads a layer's styles, and `set_pattern_fill` and `set_effects` are
@@ -64,7 +71,7 @@ refused with the editor they need.
 
 ## What the first run found
 
-The first run, on `e67b10b`, passed the cases above except three, which `e7b8e563` fixed:
+The first run, on `e67b10b`, had no older plugin in it and failed three cases, which `e7b8e563` fixed:
 
 - A token went to the wrong fill when an unbound fill lay below. Figma lists only the bound fills, with no
   word on which fill each is.
