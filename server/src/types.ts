@@ -12,6 +12,8 @@ export const GUARDED_RPC_PATH = "/rpc/v15";
 export const GUARDED_RPC_PATH_0_15_2 = "/rpc/v15.2";
 /** The same for what 0.19.0 added and 0.18 strips. */
 export const GUARDED_RPC_PATH_0_19 = "/rpc/v19";
+/** The same for what 0.20.0 added and 0.19 strips. */
+export const GUARDED_RPC_PATH_0_20 = "/rpc/v20";
 /** Calls carrying a requestKey, and the job tools: a leader without jobs could run a retry twice. */
 export const RPC_JOBS_PATH = "/rpc/jobs";
 /** Requests pinned to a plugin session (`exact` plus `session`). */

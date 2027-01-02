@@ -8,6 +8,7 @@ import {
   GUARDED_RPC_PATH,
   GUARDED_RPC_PATH_0_15_2,
   GUARDED_RPC_PATH_0_19,
+  GUARDED_RPC_PATH_0_20,
   isReservedRelayKey,
   PINNED_RPC_PATH,
   pinMismatch,
@@ -64,6 +65,7 @@ const GUARDED_PATHS = {
   "0.15.0": GUARDED_RPC_PATH,
   "0.15.2": GUARDED_RPC_PATH_0_15_2,
   "0.19.0": GUARDED_RPC_PATH_0_19,
+  "0.20.0": GUARDED_RPC_PATH_0_20,
 };
 
 /**

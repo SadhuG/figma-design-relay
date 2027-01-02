@@ -236,7 +236,7 @@ Figma refuses it.
 - [x] **Step 5: Other editors**: `get_node` on a board and a deck, and `set_pattern_fill` refused in both.
 - [x] **Step 6: Record** it in `docs/reference/<date>-newer-styling-live-check.md`, remove the test layers, and
       update the README's row and tool count (103) and the agent guide.
-- [ ] **Step 7: `finish-task`** for 0.19.0.
+- [x] **Step 7: `finish-task`** for 0.19.0.
 
 ## Acceptance
 

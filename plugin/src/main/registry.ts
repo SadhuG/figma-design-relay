@@ -21,6 +21,7 @@ import { setImageFill } from "./imports/image";
 import { setFlowStartingPoints } from "./prototype/flows";
 import { setReactions } from "./prototype/reactions";
 import { setNodeConstraints } from "./layout/constraints";
+import { placeInGrid } from "./layout/place-in-grid";
 import { setLayoutSizing } from "./layout/sizing";
 import { applyPaintStyle } from "./styles/applyPaintStyle";
 import {
@@ -75,6 +76,7 @@ export const registry = {
   delete_styles: deleteStyles,
   delete_variables: deleteVariables,
   edit_component_property: editComponentProperty,
+  place_in_grid: placeInGrid,
   set_flow_starting_points: setFlowStartingPoints,
   set_image_fill: setImageFill,
   set_instance_properties: setInstanceProperties,

@@ -29,7 +29,9 @@ const assertFreelyPositioned = (type: string, node: Positioned): void => {
   const mode = (node.parent as Partial<FrameNode> | null)?.layoutMode;
   if (typeof mode === "string" && mode !== "NONE" && node.layoutPositioning !== "ABSOLUTE") {
     fail(
-      `${type}: ${id} sits in an auto-layout frame, which positions it. Use set_auto_layout to change spacing there, or move it out first.`
+      mode === "GRID"
+        ? `${type}: ${id} sits in a grid, which positions it. Use place_in_grid to move it to another cell, set_auto_layout to change the gaps, or move it out first.`
+        : `${type}: ${id} sits in an auto-layout frame, which positions it. Use set_auto_layout to change spacing there, or move it out first.`
     );
   }
 };

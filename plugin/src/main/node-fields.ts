@@ -1,4 +1,5 @@
 /** What one node says about itself, read without waiting; undefined when it has nothing to say. */
+import { cellOf, gridOf } from "./grid-fields";
 import { compact, fail, num, orNothing, pick, str, toHex } from "./util";
 
 /** A Figma node, read for properties only some types have. */
@@ -176,7 +177,15 @@ export const serializeStyles = (node: Raw): Raw => {
     if (new Set(Object.values(radii)).size > 1) styles.cornerRadii = radii;
   }
   if (node.cornerSmoothing > 0) styles.cornerSmoothing = node.cornerSmoothing;
-  if ("layoutMode" in node && node.layoutMode !== "NONE") {
+  if (node.layoutMode === "GRID") {
+    // Its itemSpacing, wrap and axis alignments do nothing.
+    styles.autoLayout = {
+      direction: "GRID",
+      primaryAxisSizing: node.primaryAxisSizingMode,
+      counterAxisSizing: node.counterAxisSizingMode,
+      grid: gridOf(node),
+    };
+  } else if ("layoutMode" in node && node.layoutMode !== "NONE") {
     styles.autoLayout = {
       direction: node.layoutMode,
       gap: node.itemSpacing,
@@ -206,7 +215,7 @@ const LAYOUT: ReadonlyArray<[from: string, to: string, unsaid: string | number]>
   ["layoutPositioning", "positioning", "AUTO"],
 ];
 
-/** Hug, fill and grow intent, and the min-max constraints. */
+/** Hug, fill and grow intent, the min-max constraints, and the layer's cell in a grid. */
 export const serializeLayoutIntent = (node: Raw): Raw | undefined => {
   const intent: Raw = {};
   for (const [from, to, unsaid] of LAYOUT) {
@@ -216,6 +225,8 @@ export const serializeLayoutIntent = (node: Raw): Raw | undefined => {
   for (const key of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
     if (typeof node[key] === "number") intent[key] = node[key];
   }
+  const grid = cellOf(node);
+  if (grid) intent.grid = grid;
   return orNothing(intent);
 };
 

@@ -131,7 +131,7 @@ const layoutOf = (node: Layer): string | undefined => {
   const gap =
     node.layoutMode === "GRID"
       ? `${tidy(node.gridRowGap)} ${tidy(node.gridColumnGap)}`
-      : node.primaryAxisAlignItems === "SPACE_BETWEEN"
+      : node.primaryAxisAlignItems?.startsWith("SPACE_")
         ? "auto"
         : tidy(node.itemSpacing);
   const sides = [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft];

@@ -7,11 +7,11 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:749` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
+- `server/src/schema.ts:773` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
   `ToolName`: a tool without a line in `TOOL_DESCRIPTIONS` (`tool-descriptions.ts`) is a compile
   error.
-- `server/src/schema.ts:1904` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
-  `:1990` — `validateRpc`, the follower → leader guard.
+- `server/src/schema.ts:1961` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
+  `:2047` — `validateRpc`, the follower → leader guard.
 - `server/src/tools.ts:91` — `registerTools`. A tool with no entry in its `handlers` table is
   forwarded to the plugin as it is (`forward`); `renderResponse` turns a `BridgeResponse.error` into
   an MCP error result.
@@ -267,8 +267,8 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   schema drops it and an older plugin ignores it, so the "next part" would quietly be the first
   part; the bridge refuses it on an older socket (read again without a cursor, or relaunch).
   A follower sends every call with such a parameter (`requiredFeature`)
-  on `/rpc/v15` (`GUARDED_RPC_PATH`), `/rpc/v15.2` for one added in 0.15.2, or `/rpc/v19` for
-  effects (`GUARDED_PATHS` in `follower.ts`; replacing a list needs it whatever the list holds, since an
+  on `/rpc/v15` (`GUARDED_RPC_PATH`), `/rpc/v15.2` for one added in 0.15.2, `/rpc/v20` for
+  grids and even spacing, or `/rpc/v19` for effects (`GUARDED_PATHS` in `follower.ts`; replacing a list needs it whatever the list holds, since an
   older plugin's reads left effects out), which a current leader serves exactly like `/rpc` and a
   leader older than that answers 404 before dispatch, so a leader swap between the lookup and the
   send can't strip the parameter; the follower turns the 404 into a `validation` refusal.

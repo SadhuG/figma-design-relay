@@ -102,7 +102,9 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   set_stroke_properties:
     "Patch stroke geometry properties: weight, per-side weights (frames, components, instances, rectangles), align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
   set_auto_layout:
-    "Configure auto-layout on a frame: direction, gap, padding, alignment, sizing modes, wrap. Set layoutMode='NONE' to disable auto-layout on the frame. Not supported on SECTION nodes (Figma's API has no section auto-layout).",
+    "Configure auto-layout on a frame: direction, gap, padding, alignment, sizing modes, wrap. layoutMode='GRID' with gridColumns makes a grid: layers flow into cells and rows are added as needed, unless gridRows fixes them. Set layoutMode='NONE' to disable auto-layout on the frame. Not supported on SECTION nodes (Figma's API has no section auto-layout).",
+  place_in_grid:
+    "Move one layer to a cell of its grid, span it over several, or align it in its cell, design files only (refused in FigJam, Slides and Dev Mode). Cells count from 0. Placing a layer stops the grid flowing its layers by itself and adding rows (flowTurnedOff, autoRowsTurnedOff); the others keep their cells. A cell that another layer holds, or that is outside the grid, is refused and nothing changes. Returns previous and applied: row, column, and the spans and alignment that are set. To make a grid or change its tracks and gaps, use set_auto_layout.",
   set_layout_sizing:
     "Set horizontal and/or vertical sizing to FIXED, HUG or FILL — design files only (refused in FigJam, Slides and Dev Mode). HUG works on auto-layout frames and text; FILL works on children of auto-layout frames that are not absolutely positioned. Supports nodeId or nodeIds; returns previous and applied sizing plus the resulting size, with per-node errors.",
   clear_paints:

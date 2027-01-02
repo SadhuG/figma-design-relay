@@ -1,3 +1,5 @@
+import type { SerializedCell, SerializedGrid } from "./grid.js";
+
 /** A node as the plugin serializes it: the parts the server reads, spelled out here. */
 export interface SerializedNode {
   id: string;
@@ -14,11 +16,18 @@ export interface SerializedNode {
           boundVariables?: Record<string, string>;
         }>
       | "mixed";
-    autoLayout?: { direction?: string; gap?: number };
+    autoLayout?: { direction?: string; gap?: number; grid?: SerializedGrid };
     padding?: { top: number; right: number; bottom: number; left: number };
     cornerRadius?: number | string;
   };
-  layout?: { sizingHorizontal?: string; sizingVertical?: string };
+  layout?: {
+    sizingHorizontal?: string;
+    sizingVertical?: string;
+    positioning?: string;
+    grid?: SerializedCell;
+  };
+  /** From the corner of the layer around it. */
+  bounds?: { x: number; y: number };
   characters?: unknown;
   design?: {
     boundVariables?: Array<{

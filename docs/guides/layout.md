@@ -46,3 +46,40 @@ node before anything is written, so a missing id or, say, a corner radius on a F
 shape-with-text (read-only there) changes nothing. The Plugin API has no rollback, though: if Figma
 itself rejects a value part-way through, the nodes already written keep their change. One node
 returns `{ nodeId, nodeName, applied }` as before; several return `{ updatedCount, results }`.
+
+## Grids with `set_auto_layout`
+
+Design files only. `layoutMode: "GRID"` with `gridColumns` turns a frame into a grid, and its layers
+fall into the cells in layer order:
+
+```json
+{ "nodeId": "1:2", "layoutMode": "GRID", "gridColumns": ["1fr", "1fr", "1fr"], "gridColumnGap": 16 }
+```
+
+- **Tracks** are `80` (pixels), `"1fr"` (a share of the space left) or `"hug"` (fits the content), for
+  `gridColumns` and `gridRows` alike, and reads give them back the same way.
+- **Rows** are added and removed as needed. Giving `gridRows` fixes their number. If the layers then
+  don't fit, the call is refused.
+- **Sizing stays**: a frame that hugged still hugs and layers that filled still fill. The exception is
+  a hugging frame given `"1fr"` tracks: with nothing to share, it keeps its current size. In a grid,
+  `primaryAxisSizingMode` is the width and `counterAxisSizingMode` the height.
+- **Not in a grid**: `itemSpacing` (use `gridColumnGap` and `gridRowGap`), wrap, and alignment along
+  an axis. Each is refused with what to use instead.
+- Hidden and absolutely positioned layers take no cell while layers flow.
+
+Later calls change only what they name. Taking away a track that a placed layer uses is refused,
+because Figma would move or cut that layer without saying so.
+
+### One layer: `place_in_grid`
+
+`{ nodeId, row?, column?, rowSpan?, columnSpan?, horizontalAlign?, verticalAlign? }` moves one layer to
+a cell, spans it over several, or aligns it in its cell. Cells count from 0.
+
+- **The other layers stay where they are.** To allow that, the grid stops flowing and stops adding rows
+  by itself; the reply says so (`flowTurnedOff`, `autoRowsTurnedOff`). Aligning alone leaves both on.
+- **A cell another layer holds is refused**, naming that layer. To span a card over its neighbour, move
+  the neighbour first.
+- **A cell outside the grid is refused**, with the grid's size. Add tracks with `set_auto_layout` first.
+
+To get the flow back, set `gridItemsPositioning` to `ROW_AUTO_FLOW` with `run_script`. The layers then
+go back to layer order.

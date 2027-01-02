@@ -115,6 +115,10 @@ Every tip carries a mark:
   description) A script you want to be able to cancel is the exception: pause 20 ms between
   batches of work, not per node (see _Timeouts, jobs and duplicates_).
 
+- **Make a grid with `set_auto_layout`, not by hand.** In a script, a new grid is 2 x 2 with its layers
+  in no cell, and writing `layoutMode = "GRID"` again resets its tracks. Move one layer with
+  `place_in_grid`. See [`layout.md`](layout.md#grids-with-set_auto_layout). _fixed in v0.20.0_
+
 ## Components, variables and styles
 
 These tools run in design files only, except `set_image_fill` (also FigJam) and `clear_paints`

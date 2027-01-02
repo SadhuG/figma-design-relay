@@ -596,8 +596,8 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01-effects-fills.html"
-          ><span>1 · Effects and fills</span><small>27/28</small></a
-        ><a class="cur" href="02-grid.html"><span>2 · Grid</span><small>0/29</small></a
+          ><span>1 · Effects and fills</span><small>28/28</small></a
+        ><a class="cur" href="02-grid.html"><span>2 · Grid</span><small>28/29</small></a
         ><a class="" href="03-code-output.html"><span>3 · Code output</span><small>0/15</small></a
         ><b>Spec</b
         ><a href="../../specs/2027-01-02-newer-styling-requirements.html">Requirements</a>
@@ -608,8 +608,8 @@
           <h1>Grid</h1>
           <p>Release 0.20.0, branch <code>feat/grid-layout</code>. Plugin and server.</p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
-            ><span class="chip">0 of 29 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">5 tasks</span
+            ><span class="chip">28 of 29 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
@@ -629,7 +629,7 @@
               >R-STYLE-07</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -695,32 +695,32 @@ docs/guides/layout.md"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Read a grid · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Read a grid · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 7"
-              title="Task 2: Make and change a grid · 0/7 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Make and change a grid · 7/7 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 7"
-              title="Task 3: Place a layer in a grid · 0/7 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Place a layer in a grid · 7/7 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
               style="flex: 5"
-              title="Task 4: Write a grid as code · 0/5 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 4: Write a grid as code · 5/5 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
             ><a
               class="seg"
               href="#task-5"
               style="flex: 5"
-              title="Task 5: Live check and ship · 0/5 steps"
-              ><i style="width: 0%"></i><span>T5</span></a
+              title="Task 5: Live check and ship · 4/5 steps"
+              ><i style="width: 80%"></i><span>T5</span></a
             >
           </div>
         </section>
@@ -809,7 +809,7 @@ docs/guides/layout.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Read a grid</h3>
@@ -818,7 +818,7 @@ docs/guides/layout.md"
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
                 title="A grid reads as a grid (must)"
                 >R-STYLE-05</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -866,7 +866,7 @@ export const cellOf: (node: Raw) =&gt;
     }
   | undefined;</code></pre>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong> Tracks <code>FIXED 80</code>,
@@ -884,7 +884,7 @@ export const cellOf: (node: Raw) =&gt;
                   <code>SPACE_BETWEEN</code> does.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them.</strong> Run:
@@ -894,18 +894,18 @@ export const cellOf: (node: Raw) =&gt;
                   >. Expected: FAIL, no such module.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong>, and document both fields in
                   <code>serialized-nodes.md</code>, saying cells count from 0.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -914,7 +914,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Make and change a grid</h3>
@@ -923,7 +923,7 @@ export const cellOf: (node: Raw) =&gt;
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
                 title="Grids and even spacing can be made (must)"
                 >R-STYLE-06</a
-              ><span class="count">0/7 steps</span>
+              ><span class="count">7/7 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -963,7 +963,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong> on a fake frame that keeps
@@ -987,7 +987,7 @@ export const cellOf: (node: Raw) =&gt;
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing refusals.</strong> Each leaves the frame
@@ -1026,7 +1026,7 @@ export const cellOf: (node: Raw) =&gt;
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Run them.</strong> Run:
@@ -1036,7 +1036,7 @@ export const cellOf: (node: Raw) =&gt;
                   >. Expected: FAIL.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Implement <code>applyGrid</code>.</strong> The order matters:
@@ -1048,7 +1048,7 @@ export const cellOf: (node: Raw) =&gt;
                   <code>assign</code> path.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Describe it.</strong> Add to <code>set_auto_layout</code>:
@@ -1057,7 +1057,7 @@ export const cellOf: (node: Raw) =&gt;
                   <code>docs/guides/layout.md</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Run both suites.</strong> Run:
@@ -1067,7 +1067,7 @@ export const cellOf: (node: Raw) =&gt;
                   >. Expected: 0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 7: Commit</strong>
@@ -1076,7 +1076,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>Place a layer in a grid</h3>
@@ -1085,7 +1085,7 @@ export const cellOf: (node: Raw) =&gt;
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
                 title="Grids and even spacing can be made (must)"
                 >R-STYLE-06</a
-              ><span class="count">0/7 steps</span>
+              ><span class="count">7/7 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1115,7 +1115,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong> The fake grid drops every layer
@@ -1134,7 +1134,7 @@ export const cellOf: (node: Raw) =&gt;
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing refusals</strong>, each changing nothing: the
@@ -1145,7 +1145,7 @@ export const cellOf: (node: Raw) =&gt;
                   span under 1, and a call with nothing to change.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Run them.</strong> Run:
@@ -1155,7 +1155,7 @@ export const cellOf: (node: Raw) =&gt;
                   >. Expected: FAIL.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Implement.</strong> Read every sibling's cell and span before
@@ -1164,7 +1164,7 @@ export const cellOf: (node: Raw) =&gt;
                   free, so check the whole area first.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Describe it</strong>: &quot;Move one layer to a cell of its grid,
@@ -1173,13 +1173,13 @@ export const cellOf: (node: Raw) =&gt;
                   flowing its layers by itself (flowTurnedOff); the others keep their cells.&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Run both suites</strong>, as in Task 2, Step 6. Expected: 0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 7: Commit</strong>
@@ -1188,7 +1188,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
           </article>
-          <article class="task" id="task-4">
+          <article class="task complete" id="task-4">
             <header>
               <span class="tn">TASK 4</span>
               <h3>Write a grid as code</h3>
@@ -1197,7 +1197,7 @@ export const cellOf: (node: Raw) =&gt;
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-07"
                 title="A grid is a grid in code (must)"
                 >R-STYLE-07</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1215,7 +1215,7 @@ export const cellOf: (node: Raw) =&gt;
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong> For columns
@@ -1233,16 +1233,18 @@ row-gap: 8px;</code></pre>
               <code
                 >grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] gap-x-[12px]
                 gap-y-[8px]</code
-              >. <code>grid-template-rows</code> and <code>grid-rows-[…]</code> appear only when
-              <code>autoRows</code> is false. A layer spanning two columns in a flowing grid gets
-              <code>grid-column: span 2</code> (<code>col-span-2</code>); in a manual grid, one at
-              row 0, column 1 gets <code>grid-column: 2 / span 2</code> and
+              >. With <code>autoRows</code>, rows of one size that isn't <code>hug</code> are
+              <code>grid-auto-rows</code> (<code>auto-rows-[…]</code>), rows that all hug go unsaid,
+              and mixed ones are <code>grid-template-rows</code> (<code>grid-rows-[…]</code>), as
+              they are when <code>autoRows</code> is false. A layer spanning two columns in a
+              flowing grid gets <code>grid-column: span 2</code> (<code>col-span-2</code>); in a
+              manual grid, one at row 0, column 1 gets <code>grid-column: 2 / span 2</code> and
               <code>grid-row: 1</code> (<code>[grid-column:2_/_span_2] [grid-row:1]</code>). A grid
               read by an older plugin has no <code>grid</code> field and gives
               <code>display: grid</code> alone. Flex output is unchanged.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them.</strong> Run:
@@ -1250,18 +1252,18 @@ row-gap: 8px;</code></pre>
                   <code>flex-direction: row</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement.</strong> A layer's rule needs its parent's
                   <code>flow</code>, so pass the parent down in both generators.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1274,10 +1276,10 @@ row-gap: 8px;</code></pre>
             <header>
               <span class="tn">TASK 5</span>
               <h3>Live check and ship</h3>
-              <span class="count">0/5 steps</span>
+              <span class="count">4/5 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1:</strong> in DS, through a follower: turn a frame of six layers
@@ -1287,7 +1289,7 @@ row-gap: 8px;</code></pre>
                   formats.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2:</strong> compare the CSS with Figma's own
@@ -1296,14 +1298,14 @@ row-gap: 8px;</code></pre>
                   test.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3:</strong> render the HTML output in a browser beside Figma's
                   picture of the grid, and save both to the previews folder.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4:</strong> record it, remove the test layers, update the README's

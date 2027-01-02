@@ -632,8 +632,9 @@
             <code>set_effects</code>, <code>create_effect_style</code> and
             <code>update_style</code> take every effect in the shape <code>get_node</code> gives it,
             variables included. Reading a layer's effects and writing them back leaves the layer as
-            it was, with colours to the nearest <code>#rrggbb</code>. Values Figma would silently
-            cut or merge are refused, before anything changes.
+            it was, with colours to the nearest <code>#rrggbb</code>. An effect listed as
+            <code>unsupported</code> is the exception: sending it back is refused. Values Figma
+            would silently cut or merge are refused, before anything changes.
           </p>
         </article>
         <article class="req p-must" id="R-STYLE-03">

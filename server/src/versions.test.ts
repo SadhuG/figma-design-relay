@@ -53,6 +53,19 @@ test("only a stroke weight for one side needs a plugin that knows the sides", ()
   expect(requiredFeature("set_solid_fill", { strokeTopWeight: 1 })).toBeUndefined();
 });
 
+test("a grid or even spacing needs 0.20: an older plugin leaves those words out", () => {
+  const needs = (params: object) => requiredFeature("set_auto_layout", { ...params });
+  for (const params of [
+    ...[{ layoutMode: "GRID" }, { gridColumns: [80] }, { gridRows: ["hug"] }, { gridRowGap: 0 }],
+    ...[{ gridColumnGap: 4 }, { primaryAxisAlignItems: "SPACE_EVENLY" }],
+    { primaryAxisAlignItems: "SPACE_AROUND" },
+  ]) {
+    expect(needs(params)).toBe("gridLayout");
+  }
+  const row = { layoutMode: "HORIZONTAL", primaryAxisAlignItems: "SPACE_BETWEEN" };
+  expect(needs(row)).toBeUndefined();
+});
+
 test("an effect that older releases would change or drop needs 0.19", () => {
   const blur = { type: "LAYER_BLUR", radius: 4 };
   const needs = (effect: object) =>

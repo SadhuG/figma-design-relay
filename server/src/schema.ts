@@ -32,9 +32,33 @@ const atLeast0 = (about: string) => z.number().min(0).optional().describe(about)
 const zeroToOne = (about: string) => z.number().min(0).max(1).optional().describe(about);
 const flag = (about: string) => z.boolean().optional().describe(about);
 const choice = <S extends string>(list: S, about: string) => words(list).optional().describe(about);
+const index = (about: string) => z.number().int().min(0).optional().describe(about);
 const count = (max: number, about: string) =>
   z.number().int().min(1).max(max).optional().describe(about);
 const record = () => z.record(z.unknown());
+/** Reads round to a thousandth, so a smaller track would come back as 0. */
+const inTrackRange = (size: number) => size >= 0.001 && size <= 1_000_000;
+/** A grid's columns or rows. Figma takes 0 without a word and makes the track another size. */
+const tracks = (about: string) =>
+  z
+    .array(
+      z
+        .union([z.number(), z.string()])
+        .refine(
+          (track) =>
+            typeof track === "number"
+              ? inTrackRange(track)
+              : track === "hug" || (/^\d*\.?\d+fr$/.test(track) && inTrackRange(parseFloat(track))),
+          {
+            message:
+              'A track is pixels (80), a flexible share ("1fr") or "hug". Sizes go from 0.001 to 1000000.',
+          }
+        )
+    )
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(about);
 
 const color = () =>
   z
@@ -1296,24 +1320,57 @@ export const toolInputSchemas = {
   set_auto_layout: tool({
     nodeId: nodeId("The node ID to update (must be a frame)"),
     layoutMode: choice(
-      "NONE HORIZONTAL VERTICAL",
-      "Auto-layout direction. 'NONE' disables auto-layout."
+      "NONE HORIZONTAL VERTICAL GRID",
+      "Auto-layout direction. 'GRID' needs gridColumns on a frame that isn't a grid yet. 'NONE' disables auto-layout."
     ),
-    itemSpacing: number("Gap between children along the primary axis (pixels)"),
+    gridColumns: tracks(
+      'A grid\'s columns, left to right, one entry each: 80 is pixels, "1fr" a flexible share, "hug" fits the content. Example: ["1fr", "1fr", "1fr"].'
+    ),
+    gridRows: tracks(
+      "A grid's rows, top to bottom, in the same form, and no others are added. A new grid without them adds rows as needed; a grid you change keeps what it does."
+    ),
+    gridColumnGap: atLeast0("Gap between a grid's columns (pixels)"),
+    gridRowGap: atLeast0("Gap between a grid's rows (pixels)"),
+    itemSpacing: number(
+      "Gap between children along the primary axis (pixels). Not in a grid: use gridColumnGap and gridRowGap."
+    ),
     counterAxisSpacing: number("Gap between wrapped rows/columns (only when layoutWrap=WRAP)"),
     paddingTop: z.number().min(0).optional(),
     paddingRight: z.number().min(0).optional(),
     paddingBottom: z.number().min(0).optional(),
     paddingLeft: z.number().min(0).optional(),
     primaryAxisAlignItems: choice(
-      "MIN MAX CENTER SPACE_BETWEEN",
-      "Alignment along the primary axis"
+      "MIN MAX CENTER SPACE_BETWEEN SPACE_EVENLY SPACE_AROUND",
+      "Alignment along the primary axis. Not in a grid: align a layer in its cell with place_in_grid."
     ),
     counterAxisAlignItems: choice("MIN MAX CENTER BASELINE", "Alignment along the counter axis"),
-    primaryAxisSizingMode: choice("FIXED AUTO", "AUTO = hug contents along primary axis"),
-    counterAxisSizingMode: choice("FIXED AUTO", "AUTO = hug contents along counter axis"),
+    primaryAxisSizingMode: choice(
+      "FIXED AUTO",
+      "AUTO = hug contents along primary axis (a grid's width)"
+    ),
+    counterAxisSizingMode: choice(
+      "FIXED AUTO",
+      "AUTO = hug contents along counter axis (a grid's height)"
+    ),
     layoutWrap: choice("NO_WRAP WRAP", "Allow children to wrap onto multiple rows/columns"),
   }).refine(...someProperty("auto-layout property")),
+  place_in_grid: tool({
+    nodeId: nodeId("The layer to place. Its parent must be a grid."),
+    row: index("Row of its first cell, counted from 0. Pass column too."),
+    column: index("Column of its first cell, counted from 0. Pass row too."),
+    rowSpan: count(100, "How many rows it covers, downwards"),
+    columnSpan: count(100, "How many columns it covers, to the right"),
+    horizontalAlign: choice(
+      "AUTO MIN CENTER MAX",
+      "Where it sits across its cell: MIN is left, MAX right, AUTO Figma's default"
+    ),
+    verticalAlign: choice("AUTO MIN CENTER MAX", "The same down its cell: MIN is top, MAX bottom"),
+  })
+    .refine(...someProperty("cell, span or alignment"))
+    .refine(
+      ({ row, column }) => (row === undefined) === (column === undefined),
+      "Pass row and column together"
+    ),
   set_layout_sizing: tool({
     ...targets(),
     horizontal: choice(

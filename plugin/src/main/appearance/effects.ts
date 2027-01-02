@@ -98,7 +98,7 @@ export const checkEffectVariables = async (
         const at = kept.indexOf(`${type} ${field} ${id}`);
         if (at !== -1) return void kept.splice(at, 1);
         throw new Error(
-          `${where}: no variable has the id "${id}". Call get_variable_defs for its id. Nothing was changed.`
+          `${where}: no variable has the id "${id}". Call get_variable_defs for its id, or leave the binding out to keep the plain value. Nothing was changed.`
         );
       }
       const needs = field === "color" ? "COLOR" : "FLOAT";

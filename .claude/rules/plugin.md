@@ -7,7 +7,7 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:664` — `handlers`, one entry per request type; `handleRequest` (`:1427`)
+- `plugin/src/main/code.ts:665` — `handlers`, one entry per request type; `handleRequest` (`:1430`)
   calls `assertEditorSupports` before any of them runs. Two tests read the
   table's keys from the source, so keep its first and last lines: `server/src/reads.test.ts` parses
   `const handlers`, and `capabilities.test.ts` takes what lies between `const handlers = {` and
@@ -27,12 +27,16 @@ paths:
   `layout-actions.ts` and `text-target.ts`. Batches and layout helpers check every input before
   the first write. The simple creators in `code.ts` go through `create`/`creator`: it resolves
   `parentId` before creating and removes the new layer if a later step fails.
+- **Figma's grids change more than you set** (all seen live on 2027-01-02, and kept by `layout/fake-grid.ts`).
+  Writing `layoutMode = "GRID"` again resets a grid to 2 × 2. Going from a flowing grid to a manual one takes
+  every layer out of its cell. Automatic rows delete a row that empties and pull the ones below up. Fewer
+  columns clip spans and move layers without a word. Write through `applyGrid` or `place-in-grid.ts`.
 - `plugin/src/main/serializer.ts:231` — `serializeNode`, `async` and awaited at four call sites in
   `code.ts`. A `Handler` may return anything, so a forgotten `await` type-checks and ships an
   unresolved promise. Its `figma` lookups live at `:43`; `node-fields.ts`, which reads what needs
   no waiting, never names the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:1452` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
+- `plugin/src/main/code.ts:1456` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
   that returns early before `figma.ui.show()` leaves the window invisible. Came from upstream

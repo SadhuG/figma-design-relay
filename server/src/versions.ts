@@ -62,6 +62,10 @@ export const RELAY_FEATURES = {
     since: "0.19.0",
     what: "write glass, noise, texture, shader and progressive blur effects, variables inside an effect, or showShadowBehindNode",
   },
+  gridLayout: {
+    since: "0.20.0",
+    what: "make or change grids, or set SPACE_EVENLY and SPACE_AROUND",
+  },
 } as const;
 
 export type RelayFeature = keyof typeof RELAY_FEATURES;
@@ -114,6 +118,12 @@ export function requiredFeature(
         (side) => params[`stroke${side}Weight`] !== undefined
       )
         ? "sideStrokes"
+        : undefined;
+    case "set_auto_layout":
+      return params.layoutMode === "GRID" ||
+        ["SPACE_EVENLY", "SPACE_AROUND"].includes(String(params.primaryAxisAlignItems)) ||
+        Object.keys(params).some((key) => key.startsWith("grid") && params[key] !== undefined)
+        ? "gridLayout"
         : undefined;
     case "set_effects":
     case "update_style":

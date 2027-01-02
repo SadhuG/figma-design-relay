@@ -168,7 +168,8 @@ describe("a variable inside an effect", () => {
     await setEffects({ nodeIds: ["1:1"], params: { effects: read.toReversed() } });
     expect(node.effects).toMatchObject(held.toReversed());
     const was = node.effects;
-    const says = /no variable has the id "VariableID:9:9"/;
+    const says =
+      /no variable has the id "VariableID:9:9".*or leave the binding out to keep the plain value/;
     await expect(blur("VariableID:9:9")).rejects.toThrow(says); // onto another kind of effect
     const twice = [...read, read[0]];
     await expect(setEffects({ nodeIds: ["1:1"], params: { effects: twice } })).rejects.toThrow(

@@ -64,6 +64,167 @@ test("layout: uneven padding, rows, fill sizing, and pixels rounded to two decim
   ]);
 });
 
+describe("a grid", () => {
+  const grid = {
+    columns: [80, "2fr", "hug"],
+    rows: ["hug", "hug"],
+    columnGap: 12,
+    rowGap: 8,
+    flow: "AUTO",
+    autoRows: true,
+  };
+  const box = (more: object = {}, children: object[] = []) => ({
+    styles: { autoLayout: { direction: "GRID", grid: { ...grid, ...more } } },
+    children: children.map((cell, i) =>
+      node({ id: `1:${i + 2}`, name: `Card ${i + 1}`, layout: { grid: cell } })
+    ),
+  });
+  const css = (fields: object) => code(fields, undefined, "css").map((line) => line.trim());
+  const classes = (line: string) => /class(?:Name)?="(.*?)"/.exec(line)?.[1];
+
+  test("has its tracks and gaps; rows that fit their content go unsaid", () => {
+    expect(css(box())).toEqual([
+      ".box {",
+      "display: grid;",
+      "grid-template-columns: 80px minmax(0, 2fr) fit-content(100%);",
+      "column-gap: 12px;",
+      "row-gap: 8px;",
+      "}",
+    ]);
+    const names = "grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] gap-x-[12px] gap-y-[8px]";
+    expect(classes(code(box())[0])).toBe(names);
+    expect(classes(code(box(), undefined, "html")[0])).toBe(names);
+  });
+
+  // Left unsaid, a browser sizes each by its content, and Figma shares the height between them.
+  test("whose rows Figma adds says how tall each new one is", () => {
+    const shared = box({ rows: ["1fr", "1fr", "1fr"] });
+    expect(css(shared)).toContain("grid-auto-rows: minmax(0, 1fr);");
+    expect(classes(code(shared)[0])).toContain(" auto-rows-[minmax(0,1fr)] ");
+    expect(css(box({ rows: [80, 80] }))).toContain("grid-auto-rows: 80px;");
+    const mixed = css(box({ rows: [80, "hug"] }));
+    expect(mixed).toContain("grid-template-rows: 80px fit-content(100%);");
+    expect(mixed.join()).not.toContain("auto-rows");
+  });
+
+  test("has its rows when they are fixed, and no gap of 0", () => {
+    const fixed = box({ autoRows: false, rows: [60, "1fr"], columnGap: 0, rowGap: 0 });
+    expect(css(fixed)).toContain("grid-template-rows: 60px minmax(0, 1fr);");
+    expect(css(fixed).join()).not.toContain("gap");
+    expect(classes(code(fixed)[0])).toBe(
+      "grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] grid-rows-[60px_minmax(0,1fr)]"
+    );
+  });
+
+  const cells = [
+    { row: 0, column: 0 },
+    { row: 0, column: 1, columnSpan: 2 },
+    { row: 1, column: 0, rowSpan: 2, horizontalAlign: "CENTER", verticalAlign: "MAX" },
+  ];
+
+  // A flowing layer's cell follows from its order: fixing it would break on the next one added.
+  test("that flows gives its layers their spans alone", () => {
+    const rules = css(box({}, cells));
+    expect(rules.slice(rules.indexOf("}") + 2)).toEqual([
+      ".card-2 {",
+      "grid-column: span 2;",
+      "}",
+      "",
+      ".card-3 {",
+      "grid-row: span 2;",
+      "justify-self: center;",
+      "align-self: end;",
+      "}",
+    ]);
+    expect(code(box({}, cells)).slice(1, -1).map(classes)).toEqual([
+      undefined,
+      "col-span-2",
+      "row-span-2 justify-self-center self-end",
+    ]);
+  });
+
+  // Figma counts cells from 0, CSS from 1.
+  test("whose layers are placed gives each its cell", () => {
+    const manual = box({ flow: "MANUAL" }, cells);
+    expect(css(manual).filter((line) => line.startsWith("grid-"))).toEqual([
+      "grid-template-columns: 80px minmax(0, 2fr) fit-content(100%);",
+      ...["grid-column: 1;", "grid-row: 1;"],
+      ...["grid-column: 2 / span 2;", "grid-row: 1;"],
+      ...["grid-column: 1;", "grid-row: 2 / span 2;"],
+    ]);
+    expect(code(manual).slice(1, -1).map(classes)).toEqual([
+      "[grid-column:1] [grid-row:1]",
+      "[grid-column:2_/_span_2] [grid-row:1]",
+      "[grid-column:1] [grid-row:2_/_span_2] justify-self-center self-end",
+    ]);
+  });
+
+  test("keeps an exported picture in its cell", () => {
+    const [, image] = code(box({}, [cells[1]]), { assets: { "1:2": "a.png" } });
+    expect(image.trim()).toBe(
+      '<img src="a.png" alt="Card 1" data-figma-node="1:2" className="col-span-2" />'
+    );
+  });
+
+  // In a cell of its own, it would push the others along.
+  test("keeps an absolute layer out of its cells, over the layers before it and under the rest", () => {
+    const at = (x: number, y: number) => ({
+      bounds: { x, y, width: 20, height: 20 },
+      layout: { positioning: "ABSOLUTE" },
+    });
+    const layers = {
+      ...box(),
+      children: [
+        node({ id: "1:2", name: "First", layout: { grid: cells[0] } }),
+        node({ id: "1:3", name: "Badge", ...at(-8, 4.5) }),
+        node({ id: "1:4", name: "Wide", layout: { grid: cells[1] } }),
+      ],
+    };
+    const rules = css(layers);
+    expect(rules.slice(0, rules.indexOf("}"))).toContain("position: relative;");
+    expect(rules.join(" ")).toContain(
+      ".badge { position: absolute; left: -8px; top: 4.5px; }  .wide { grid-column: span 2; position: relative; }"
+    );
+    const lines = code(layers).map(classes);
+    expect(lines[0]).toEndWith(" relative");
+    expect(lines.slice(1, -1)).toEqual([
+      undefined,
+      "absolute left-[-8px] top-[4.5px]",
+      "col-span-2 relative",
+    ]);
+  });
+
+  test("an absolute grid in a grid stays absolute around its own absolute layers", () => {
+    const deep = node({ layout: { positioning: "ABSOLUTE" }, bounds: { x: 0, y: 0 } });
+    const inner = node({ ...deep, ...box(), id: "1:2", name: "Inner", children: [deep] });
+    const rules = css({ ...box(), children: [inner] }).join(" ");
+    const own = /\.inner \{(.*?)\}/.exec(rules)![1];
+    expect(own.match(/position: \w+/g)).toEqual(["position: absolute"]);
+  });
+
+  test("puts a mapped component in its cell with a wrapper, as it may take no classes", () => {
+    const mappings = { "1:2": { component: "Card", source: "Card.figma.tsx" } };
+    const manual = box({ flow: "MANUAL" }, [cells[1]]);
+    (manual.children[0] as SerializedNode).type = "INSTANCE";
+    expect(code(manual, { mappings }).slice(1, -1)).toEqual([
+      "  {/* Code Connect: Card — Card.figma.tsx */}",
+      '  <div className="[grid-column:2_/_span_2] [grid-row:1]">',
+      '    <Card data-figma-node="1:2" />',
+      "  </div>",
+    ]);
+  });
+
+  test("read by an older plugin is a grid, and no more is known", () => {
+    const older = { styles: { autoLayout: { direction: "GRID", gap: 16 } } };
+    expect(css(older)).toEqual([".box {", "display: grid;", "}"]);
+    expect(code(older)).toEqual(['<div className="grid" />']);
+  });
+
+  test("a layer read on its own has no grid around it, so no cell", () => {
+    expect(code({ layout: { grid: cells[1] } })).toEqual(["<div />"]);
+  });
+});
+
 test("a fill takes its own token, whatever lies under it", () => {
   const solid = { type: "SOLID", color: "#112233" };
   const themed = { ...solid, boundVariables: { color: "V:1" } };

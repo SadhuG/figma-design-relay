@@ -17,7 +17,7 @@ const PROTOTYPE_READS = words("get_node_prototype get_prototype_connections trac
 /** Adding to one of these lists is a decision: nothing narrows by accident. */
 const DESIGN_ONLY =
   words(`set_gradient_fill set_pattern_fill set_effects set_stroke_properties set_auto_layout
-  create_page create_frame create_shape create_image create_svg import_html_layers
+  place_in_grid  create_page create_frame create_shape create_image create_svg import_html_layers
   import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track
   remove_manual_keyframe_track set_timeline_duration
   add_component_property apply_effect_style apply_paint_style apply_text_style bind_variables
@@ -53,7 +53,7 @@ const editorsOf = (tool: string) =>
   });
 
 test("each request type runs exactly where it should", () => {
-  expect(requestTypes).toHaveLength(97);
+  expect(requestTypes).toHaveLength(98);
   const expected = (tool: string) => {
     if (PROTOTYPE_READS.includes(tool)) return ["figma", "dev"];
     if (READS.includes(tool)) return ["figma", "figjam", "slides", "dev"];
