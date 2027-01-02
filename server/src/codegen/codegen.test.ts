@@ -64,6 +64,108 @@ test("layout: uneven padding, rows, fill sizing, and pixels rounded to two decim
   ]);
 });
 
+describe("a grid", () => {
+  const grid = {
+    columns: [80, "2fr", "hug"],
+    rows: ["1fr", "1fr"],
+    columnGap: 12,
+    rowGap: 8,
+    flow: "AUTO",
+    autoRows: true,
+  };
+  const box = (more: object = {}, children: object[] = []) => ({
+    styles: { autoLayout: { direction: "GRID", grid: { ...grid, ...more } } },
+    children: children.map((cell, i) =>
+      node({ id: `1:${i + 2}`, name: `Card ${i + 1}`, layout: { grid: cell } })
+    ),
+  });
+  const css = (fields: object) => code(fields, undefined, "css").map((line) => line.trim());
+  const classes = (line: string) => /class(?:Name)?="(.*?)"/.exec(line)?.[1];
+
+  test("has its tracks and gaps; rows that Figma adds by itself go unsaid", () => {
+    expect(css(box())).toEqual([
+      ".box {",
+      "display: grid;",
+      "grid-template-columns: 80px minmax(0, 2fr) fit-content(100%);",
+      "column-gap: 12px;",
+      "row-gap: 8px;",
+      "}",
+    ]);
+    const names = "grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] gap-x-[12px] gap-y-[8px]";
+    expect(classes(code(box())[0])).toBe(names);
+    expect(classes(code(box(), undefined, "html")[0])).toBe(names);
+  });
+
+  test("has its rows when they are fixed, and no gap of 0", () => {
+    const fixed = box({ autoRows: false, rows: [60, "1fr"], columnGap: 0, rowGap: 0 });
+    expect(css(fixed)).toContain("grid-template-rows: 60px minmax(0, 1fr);");
+    expect(css(fixed).join()).not.toContain("gap");
+    expect(classes(code(fixed)[0])).toBe(
+      "grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] grid-rows-[60px_minmax(0,1fr)]"
+    );
+  });
+
+  const cells = [
+    { row: 0, column: 0 },
+    { row: 0, column: 1, columnSpan: 2 },
+    { row: 1, column: 0, rowSpan: 2, horizontalAlign: "CENTER", verticalAlign: "MAX" },
+  ];
+
+  // A flowing layer's cell follows from its order: fixing it would break on the next one added.
+  test("that flows gives its layers their spans alone", () => {
+    const rules = css(box({}, cells));
+    expect(rules.slice(rules.indexOf("}") + 2)).toEqual([
+      ".card-2 {",
+      "grid-column: span 2;",
+      "}",
+      "",
+      ".card-3 {",
+      "grid-row: span 2;",
+      "justify-self: center;",
+      "align-self: end;",
+      "}",
+    ]);
+    expect(code(box({}, cells)).slice(1, -1).map(classes)).toEqual([
+      undefined,
+      "col-span-2",
+      "row-span-2 justify-self-center self-end",
+    ]);
+  });
+
+  // Figma counts cells from 0, CSS from 1.
+  test("whose layers are placed gives each its cell", () => {
+    const manual = box({ flow: "MANUAL" }, cells);
+    expect(css(manual).filter((line) => line.startsWith("grid-"))).toEqual([
+      "grid-template-columns: 80px minmax(0, 2fr) fit-content(100%);",
+      ...["grid-column: 1;", "grid-row: 1;"],
+      ...["grid-column: 2 / span 2;", "grid-row: 1;"],
+      ...["grid-column: 1;", "grid-row: 2 / span 2;"],
+    ]);
+    expect(code(manual).slice(1, -1).map(classes)).toEqual([
+      "[grid-column:1] [grid-row:1]",
+      "[grid-column:2_/_span_2] [grid-row:1]",
+      "[grid-column:1] [grid-row:2_/_span_2] justify-self-center self-end",
+    ]);
+  });
+
+  test("keeps an exported picture in its cell", () => {
+    const [, image] = code(box({}, [cells[1]]), { assets: { "1:2": "a.png" } });
+    expect(image.trim()).toBe(
+      '<img src="a.png" alt="Card 1" data-figma-node="1:2" className="col-span-2" />'
+    );
+  });
+
+  test("read by an older plugin is a grid, and no more is known", () => {
+    const older = { styles: { autoLayout: { direction: "GRID", gap: 16 } } };
+    expect(css(older)).toEqual([".box {", "display: grid;", "}"]);
+    expect(code(older)).toEqual(['<div className="grid" />']);
+  });
+
+  test("a layer read on its own has no grid around it, so no cell", () => {
+    expect(code({ layout: { grid: cells[1] } })).toEqual(["<div />"]);
+  });
+});
+
 test("a fill takes its own token, whatever lies under it", () => {
   const solid = { type: "SOLID", color: "#112233" };
   const themed = { ...solid, boundVariables: { color: "V:1" } };

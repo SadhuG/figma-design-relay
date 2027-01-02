@@ -1,4 +1,5 @@
-import { px, solidFill } from "./css.js";
+import { solidFill } from "./css.js";
+import { cellDeclarations, gridDeclarations, px, toClasses } from "./grid.js";
 import type { SerializedNode } from "./tokens.js";
 
 /** The part of a Code Connect mapping the generator needs. */
@@ -14,10 +15,13 @@ export interface CodegenOptions {
   mappings?: Record<string, CodeConnectRef>;
 }
 
-function layoutClasses({ styles, layout }: SerializedNode): string[] {
+function layoutClasses(node: SerializedNode, parent?: SerializedNode): string[] {
+  const { styles, layout } = node;
   const { autoLayout, padding, cornerRadius } = styles ?? {};
   const classes: string[] = [];
-  if (autoLayout) {
+  if (autoLayout?.direction === "GRID") {
+    classes.push("grid", ...toClasses(gridDeclarations(autoLayout.grid)));
+  } else if (autoLayout) {
     classes.push("flex", autoLayout.direction === "VERTICAL" ? "flex-col" : "flex-row");
     if (autoLayout.gap) classes.push(`gap-[${px(autoLayout.gap)}]`);
   }
@@ -38,15 +42,18 @@ function layoutClasses({ styles, layout }: SerializedNode): string[] {
   }
   if (layout?.sizingHorizontal === "FILL") classes.push("w-full");
   if (layout?.sizingVertical === "FILL") classes.push("h-full");
+  classes.push(...toClasses(cellDeclarations(node, parent)));
   return classes;
 }
 
-function attributes(node: SerializedNode): string {
-  const classes = layoutClasses(node);
+const classAttribute = (classes: string[]): string =>
+  classes.length > 0 ? ` className="${classes.join(" ")}"` : "";
+
+function attributes(node: SerializedNode, parent?: SerializedNode): string {
   const fill = solidFill(node);
   const property = node.type === "TEXT" ? "color" : "background";
   return (
-    (classes.length > 0 ? ` className="${classes.join(" ")}"` : "") +
+    classAttribute(layoutClasses(node, parent)) +
     (fill ? ` style={{ ${property}: "${fill}" }}` : "")
   );
 }
@@ -77,7 +84,12 @@ const annotationComments = ({ annotations = [] }: SerializedNode): string[] =>
  * One node as an element, with its hints as comments above it, strongest first: Code Connect, the
  * component's description, annotations, then the text style.
  */
-function render(node: SerializedNode, pad: string, options: CodegenOptions): string[] {
+function render(
+  node: SerializedNode,
+  pad: string,
+  options: CodegenOptions,
+  parent?: SerializedNode
+): string[] {
   const { id, type, name, design, children = [] } = node;
   const lines = (comments: string[], ...elements: string[]) => [
     ...comments.map((comment) => `${pad}{/* ${comment} */}`),
@@ -86,13 +98,14 @@ function render(node: SerializedNode, pad: string, options: CodegenOptions): str
   const annotations = annotationComments(node);
   const file = options.assets?.[id];
   if (file) {
-    const image = `<img src="${escapeAttribute(file)}" alt="${escapeAttribute(name)}" data-figma-node="${id}" />`;
+    const cell = classAttribute(toClasses(cellDeclarations(node, parent)));
+    const image = `<img src="${escapeAttribute(file)}" alt="${escapeAttribute(name)}" data-figma-node="${id}"${cell} />`;
     return lines(annotations, pad + image);
   }
 
   let comments = annotations;
   let tag = "div";
-  let attrs = attributes(node);
+  let attrs = attributes(node, parent);
   const main = type === "INSTANCE" ? design?.mainComponent : undefined;
   const mapped = type === "INSTANCE" ? options.mappings?.[id] : undefined;
   if (mapped || main?.name) {
@@ -118,7 +131,7 @@ function render(node: SerializedNode, pad: string, options: CodegenOptions): str
     return lines(comments, `${pad}<span${attrs}>${characters}</span>`);
   }
   if (children.length === 0) return lines(comments, `${pad}<${tag}${attrs} />`);
-  const inner = children.flatMap((child) => render(child, `${pad}  `, options));
+  const inner = children.flatMap((child) => render(child, `${pad}  `, options, node));
   return lines(comments, `${pad}<${tag}${attrs}>`, ...inner, `${pad}</${tag}>`);
 }
 
