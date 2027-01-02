@@ -18,21 +18,22 @@
 Each ran once in each editor on a small group of layers made for it, which was then removed (none left).
 14 of 14 passed in all three. Times are for the whole call, in milliseconds, in design, FigJam and Slides.
 
-| Case                                                  | What came back                                                                  | Time (ms)     |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------- | ------------- |
-| By text, across a line break and in other capitals    | The one layer                                                                   | 35, 162, 43   |
-| By text, wherever it can be                           | The text layer; also one inside an instance (design), a sticky and a table cell | 31, 130, 13   |
-| By name and type                                      | The one layer                                                                   | 30, 111, 15   |
-| An outline of one layer                               | What is inside it; an instance listed with `childCount`, not entered (design)   | 21, 24, 16    |
-| A hidden layer                                        | Marked `hidden`                                                                 | same call     |
-| A layer's place                                       | The same `x`, `y` and width as Figma's                                          | same call     |
-| With `details`                                        | Font and fill; in design also the auto layout and main component                | 58, 215, 15   |
-| An outline of the page                                | Three levels; in Slides the grid, its rows and the slides                       | 44, 127, 12   |
-| Every page                                            | The one layer, with its page's name in the two-page file                        | 1449, 145, 15 |
-| Five at most                                          | Five or fewer, with the full `total`                                            | 557, 124, 16  |
-| `nodeId` with `allPages`; `allPages` without a filter | Refused, saying what to change                                                  | 4, 3, 2       |
-| An id that isn't there                                | Refused, saying how to find a real one                                          | 320, 532, 12  |
-| While a script runs                                   | An answer at once                                                               | 32, 160, 11   |
+| Case                                               | What came back                                                                                 | Time (ms)     |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------- |
+| By text, across a line break and in other capitals | The one layer                                                                                  | 35, 162, 43   |
+| By text, wherever it can be                        | The text layer; also one inside an instance (design), a sticky, and a table by its cell's text | 31, 130, 13   |
+| By name and type                                   | The one layer                                                                                  | 30, 111, 15   |
+| An outline of one layer                            | What is inside it; an instance listed with `childCount`, not entered (design)                  | 21, 24, 16    |
+| A hidden layer                                     | Marked `hidden`                                                                                | same call     |
+| A layer's place                                    | The same `x`, `y` and width as Figma's                                                         | same call     |
+| With `details`                                     | Font and fill; in design also the auto layout and main component                               | 58, 215, 15   |
+| An outline of the page                             | Three levels; in Slides the grid, its rows and the slides                                      | 44, 127, 12   |
+| Every page                                         | The one layer, with its page's name in the two-page file                                       | 1449, 145, 15 |
+| Five at most                                       | Five or fewer, with the full `total`                                                           | 557, 124, 16  |
+| `nodeId` with `allPages`                           | Refused, saying what to change                                                                 | 4, 3, 2       |
+| `allPages` without a filter                        | Refused, saying what to change                                                                 | 1, 1, 1       |
+| An id that isn't there                             | Refused, saying how to find a real one                                                         | 320, 532, 12  |
+| While a script runs                                | An answer at once                                                                              | 32, 160, 11   |
 
 ## Hidden layers inside an instance
 
