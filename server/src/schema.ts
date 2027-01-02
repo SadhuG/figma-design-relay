@@ -36,6 +36,8 @@ const index = (about: string) => z.number().int().min(0).optional().describe(abo
 const count = (max: number, about: string) =>
   z.number().int().min(1).max(max).optional().describe(about);
 const record = () => z.record(z.unknown());
+/** Reads round to a thousandth, so a smaller track would come back as 0. */
+const inTrackRange = (size: number) => size >= 0.001 && size <= 1_000_000;
 /** A grid's columns or rows. Figma takes 0 without a word and makes the track another size. */
 const tracks = (about: string) =>
   z
@@ -45,9 +47,12 @@ const tracks = (about: string) =>
         .refine(
           (track) =>
             typeof track === "number"
-              ? track > 0
-              : track === "hug" || (/^\d*\.?\d+fr$/.test(track) && parseFloat(track) > 0),
-          { message: 'A track is pixels over 0 (80), a flexible share ("1fr") or "hug".' }
+              ? inTrackRange(track)
+              : track === "hug" || (/^\d*\.?\d+fr$/.test(track) && inTrackRange(parseFloat(track))),
+          {
+            message:
+              'A track is pixels (80), a flexible share ("1fr") or "hug". Sizes go from 0.001 to 1000000.',
+          }
         )
     )
     .min(1)
@@ -1322,7 +1327,7 @@ export const toolInputSchemas = {
       'A grid\'s columns, left to right, one entry each: 80 is pixels, "1fr" a flexible share, "hug" fits the content. Example: ["1fr", "1fr", "1fr"].'
     ),
     gridRows: tracks(
-      "A grid's rows, top to bottom, in the same form. Leave out to have rows added as needed; giving them fixes their number."
+      "A grid's rows, top to bottom, in the same form, and no others are added. A new grid without them adds rows as needed; a grid you change keeps what it does."
     ),
     gridColumnGap: atLeast0("Gap between a grid's columns (pixels)"),
     gridRowGap: atLeast0("Gap between a grid's rows (pixels)"),

@@ -32,7 +32,7 @@ function declarations(node: SerializedNode, parent?: SerializedNode): string[] {
     out.push(...all.map(([property, value]) => `${property}: ${value};`));
   if (autoLayout?.direction === "GRID") {
     out.push("display: grid;");
-    say(gridDeclarations(autoLayout.grid));
+    say(gridDeclarations(node, parent));
   } else if (autoLayout) {
     const direction = autoLayout.direction === "VERTICAL" ? "column" : "row";
     out.push("display: flex;", `flex-direction: ${direction};`);

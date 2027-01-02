@@ -20,7 +20,14 @@ export interface SerializedNode {
     padding?: { top: number; right: number; bottom: number; left: number };
     cornerRadius?: number | string;
   };
-  layout?: { sizingHorizontal?: string; sizingVertical?: string; grid?: SerializedCell };
+  layout?: {
+    sizingHorizontal?: string;
+    sizingVertical?: string;
+    positioning?: string;
+    grid?: SerializedCell;
+  };
+  /** From the corner of the layer around it. */
+  bounds?: { x: number; y: number };
   characters?: unknown;
   design?: {
     boundVariables?: Array<{

@@ -20,7 +20,7 @@ function layoutClasses(node: SerializedNode, parent?: SerializedNode): string[] 
   const { autoLayout, padding, cornerRadius } = styles ?? {};
   const classes: string[] = [];
   if (autoLayout?.direction === "GRID") {
-    classes.push("grid", ...toClasses(gridDeclarations(autoLayout.grid)));
+    classes.push("grid", ...toClasses(gridDeclarations(node, parent)));
   } else if (autoLayout) {
     classes.push("flex", autoLayout.direction === "VERTICAL" ? "flex-col" : "flex-row");
     if (autoLayout.gap) classes.push(`gap-[${px(autoLayout.gap)}]`);
@@ -91,14 +91,18 @@ function render(
   parent?: SerializedNode
 ): string[] {
   const { id, type, name, design, children = [] } = node;
+  const mapped = type === "INSTANCE" ? options.mappings?.[id] : undefined;
+  const cell = classAttribute(toClasses(cellDeclarations(node, parent)));
+  // The component may take no classes, so a wrapper holds its place in a grid.
+  const wrapped = mapped && cell && !options.assets?.[id];
+  const own = wrapped ? `${pad}  ` : pad;
   const lines = (comments: string[], ...elements: string[]) => [
     ...comments.map((comment) => `${pad}{/* ${comment} */}`),
-    ...elements,
+    ...(wrapped ? [`${pad}<div${cell}>`, ...elements, `${pad}</div>`] : elements),
   ];
   const annotations = annotationComments(node);
   const file = options.assets?.[id];
   if (file) {
-    const cell = classAttribute(toClasses(cellDeclarations(node, parent)));
     const image = `<img src="${escapeAttribute(file)}" alt="${escapeAttribute(name)}" data-figma-node="${id}"${cell} />`;
     return lines(annotations, pad + image);
   }
@@ -107,7 +111,6 @@ function render(
   let tag = "div";
   let attrs = attributes(node, parent);
   const main = type === "INSTANCE" ? design?.mainComponent : undefined;
-  const mapped = type === "INSTANCE" ? options.mappings?.[id] : undefined;
   if (mapped || main?.name) {
     // An unmapped instance stays a placeholder that says so; its content is still emitted.
     const label = main?.setName ? `${main.setName} (${main.name})` : main?.name;
@@ -130,9 +133,9 @@ function render(
     const characters = typeof node.characters === "string" ? escapeText(node.characters) : "";
     return lines(comments, `${pad}<span${attrs}>${characters}</span>`);
   }
-  if (children.length === 0) return lines(comments, `${pad}<${tag}${attrs} />`);
-  const inner = children.flatMap((child) => render(child, `${pad}  `, options, node));
-  return lines(comments, `${pad}<${tag}${attrs}>`, ...inner, `${pad}</${tag}>`);
+  if (children.length === 0) return lines(comments, `${own}<${tag}${attrs} />`);
+  const inner = children.flatMap((child) => render(child, `${own}  `, options, node));
+  return lines(comments, `${own}<${tag}${attrs}>`, ...inner, `${own}</${tag}>`);
 }
 
 /** React and Tailwind reference code: for the agent to adapt, not to ship. */

@@ -45,7 +45,8 @@ Real grids: make them, fill them, and get them back as code.
 ### Fixed
 
 - In code output a grid was written as a flex row. It is now CSS grid, or its Tailwind form, with each
-  layer's span, cell and alignment.
+  layer's span, cell and alignment. Absolute layers keep their place over or under it, and a component
+  mapped with Code Connect sits in a wrapper that holds its cell.
 - `find_layers` gave a fixed gap for layers spaced evenly or around; it now says `auto`.
 
 ## [0.19.0] - 2027-01-02

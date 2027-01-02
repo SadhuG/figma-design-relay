@@ -166,6 +166,54 @@ describe("a grid", () => {
     );
   });
 
+  // In a cell of its own, it would push the others along.
+  test("keeps an absolute layer out of its cells, over the layers before it and under the rest", () => {
+    const at = (x: number, y: number) => ({
+      bounds: { x, y, width: 20, height: 20 },
+      layout: { positioning: "ABSOLUTE" },
+    });
+    const layers = {
+      ...box(),
+      children: [
+        node({ id: "1:2", name: "First", layout: { grid: cells[0] } }),
+        node({ id: "1:3", name: "Badge", ...at(-8, 4.5) }),
+        node({ id: "1:4", name: "Wide", layout: { grid: cells[1] } }),
+      ],
+    };
+    const rules = css(layers);
+    expect(rules.slice(0, rules.indexOf("}"))).toContain("position: relative;");
+    expect(rules.join(" ")).toContain(
+      ".badge { position: absolute; left: -8px; top: 4.5px; }  .wide { grid-column: span 2; position: relative; }"
+    );
+    const lines = code(layers).map(classes);
+    expect(lines[0]).toEndWith(" relative");
+    expect(lines.slice(1, -1)).toEqual([
+      undefined,
+      "absolute left-[-8px] top-[4.5px]",
+      "col-span-2 relative",
+    ]);
+  });
+
+  test("an absolute grid in a grid stays absolute around its own absolute layers", () => {
+    const deep = node({ layout: { positioning: "ABSOLUTE" }, bounds: { x: 0, y: 0 } });
+    const inner = node({ ...deep, ...box(), id: "1:2", name: "Inner", children: [deep] });
+    const rules = css({ ...box(), children: [inner] }).join(" ");
+    const own = /\.inner \{(.*?)\}/.exec(rules)![1];
+    expect(own.match(/position: \w+/g)).toEqual(["position: absolute"]);
+  });
+
+  test("puts a mapped component in its cell with a wrapper, as it may take no classes", () => {
+    const mappings = { "1:2": { component: "Card", source: "Card.figma.tsx" } };
+    const manual = box({ flow: "MANUAL" }, [cells[1]]);
+    (manual.children[0] as SerializedNode).type = "INSTANCE";
+    expect(code(manual, { mappings }).slice(1, -1)).toEqual([
+      "  {/* Code Connect: Card — Card.figma.tsx */}",
+      '  <div className="[grid-column:2_/_span_2] [grid-row:1]">',
+      '    <Card data-figma-node="1:2" />',
+      "  </div>",
+    ]);
+  });
+
   test("read by an older plugin is a grid, and no more is known", () => {
     const older = { styles: { autoLayout: { direction: "GRID", gap: 16 } } };
     expect(css(older)).toEqual([".box {", "display: grid;", "}"]);

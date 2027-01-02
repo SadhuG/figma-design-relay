@@ -34,8 +34,29 @@ const trackOf = (track: number | string): string =>
       ? "fit-content(100%)"
       : `minmax(0, ${track})`;
 
-/** What a grid says after `display: grid`; nothing when an older plugin read it. */
-export function gridDeclarations(grid: SerializedGrid | undefined): Declaration[] {
+const isGrid = (node?: SerializedNode) => node?.styles?.autoLayout?.direction === "GRID";
+const isAbsolute = (node: SerializedNode) => node.layout?.positioning === "ABSOLUTE";
+
+/** Absolute layers sit over the grid; those after one are `relative`, as it would cover them. */
+function positionIn(node: SerializedNode, parent?: SerializedNode): string | undefined {
+  if (!isGrid(parent)) return undefined;
+  if (isAbsolute(node)) return "absolute";
+  const siblings = parent?.children ?? [];
+  const first = siblings.findIndex(isAbsolute);
+  return first >= 0 && first < siblings.indexOf(node) ? "relative" : undefined;
+}
+
+/** What a grid says after `display: grid`. One that an older plugin read has no tracks or gaps. */
+export function gridDeclarations(node: SerializedNode, parent?: SerializedNode): Declaration[] {
+  const out = trackDeclarations(node.styles?.autoLayout?.grid);
+  // What its absolute layers are measured from, unless its own place already says so.
+  if (node.children?.some(isAbsolute) && !positionIn(node, parent)) {
+    out.push(["position", "relative"]);
+  }
+  return out;
+}
+
+function trackDeclarations(grid: SerializedGrid | undefined): Declaration[] {
   if (!grid) return [];
   const { columns, rows, columnGap, rowGap, autoRows } = grid;
   const out: Declaration[] = [["grid-template-columns", columns.map(trackOf).join(" ")]];
@@ -51,13 +72,16 @@ export function gridDeclarations(grid: SerializedGrid | undefined): Declaration[
 const ALIGN: Record<string, string> = { MIN: "start", CENTER: "center", MAX: "end" };
 
 /** A layer's place in the grid around it. Where layers flow, their order says it: only spans do not. */
-export function cellDeclarations(
-  { layout }: SerializedNode,
-  parent: SerializedNode | undefined
-): Declaration[] {
-  const cell = layout?.grid;
+export function cellDeclarations(node: SerializedNode, parent?: SerializedNode): Declaration[] {
+  const position = positionIn(node, parent);
+  const own: Declaration[] = position ? [["position", position]] : [];
+  if (position === "absolute") {
+    const { x = 0, y = 0 } = node.bounds ?? {};
+    return [...own, ["left", px(x)], ["top", px(y)]];
+  }
+  const cell = node.layout?.grid;
   const grid = parent?.styles?.autoLayout?.grid;
-  if (!cell || !grid) return [];
+  if (!cell || !grid) return own;
   const { row, column, rowSpan = 1, columnSpan = 1, horizontalAlign, verticalAlign } = cell;
   const line = (at: number, span: number): string | undefined => {
     const spans = span > 1 ? `span ${span}` : undefined;
@@ -70,7 +94,7 @@ export function cellDeclarations(
     ["justify-self", ALIGN[horizontalAlign ?? ""]],
     ["align-self", ALIGN[verticalAlign ?? ""]],
   ];
-  return all.filter((entry): entry is Declaration => entry[1] !== undefined);
+  return [...all.filter((entry): entry is Declaration => entry[1] !== undefined), ...own];
 }
 
 const CLASSES: Record<string, string> = {
@@ -81,11 +105,14 @@ const CLASSES: Record<string, string> = {
   "row-gap": "gap-y-",
   "justify-self": "justify-self-",
   "align-self": "self-",
+  left: "left-",
+  top: "top-",
 };
 
 /** The same as Tailwind classes, whose values hold no spaces. */
 export const toClasses = (declarations: Declaration[]): string[] =>
   declarations.map(([property, value]) => {
+    if (property === "position") return value;
     const span = /^span (\d+)$/.exec(value);
     if (span) return `${property === "grid-column" ? "col" : "row"}-span-${span[1]}`;
     const name = CLASSES[property];
