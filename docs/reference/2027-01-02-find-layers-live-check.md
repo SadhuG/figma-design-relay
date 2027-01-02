@@ -4,9 +4,11 @@
 
 ## Setup
 
-- **Candidate:** branch `feat/find-layers` at `555930f`, after five review rounds' fixes and the two
+- **Candidate:** branch `feat/find-layers` at `740f944`, after six review rounds' fixes and the two
   below. `plugin/dist/code.js` has SHA-256
-  `70ceb06895a9d56f77a91da02c5b8dd0d8bb3ffc576c744b8ad66469389b840c`.
+  `14017170d04c8df8f23e97e780628676facc8e11e2c792882f24338770f2f5be`.
+  The design file ran on that code. The FigJam and Slides runs, and the times below, are from `555930f`,
+  which differs only in how a layer Figma skips is looked up by its id; the design file passed on it too.
 - **Relay:** the candidate's own leader on 127.0.0.1:2001, every call through a follower. The Dev
   plugin (**Dev: find-layers, port 2001**) was started in each file on this build.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -37,7 +39,8 @@ Each ran once in each editor on a small group of layers made for it, which was t
 
 Figma can leave these out, and does by default in Dev Mode. With that setting turned on in the design file,
 a script saw no layers in a test instance. `find_layers` still found the one inside a hidden frame, could
-start from that frame, and left the setting on.
+start from that frame, and left the setting on. An id that starts like an instance's but isn't one
+here was answered as not found.
 
 ## Against a script
 
