@@ -7,11 +7,11 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:768` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
+- `server/src/schema.ts:773` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
   `ToolName`: a tool without a line in `TOOL_DESCRIPTIONS` (`tool-descriptions.ts`) is a compile
   error.
-- `server/src/schema.ts:1956` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
-  `:2042` — `validateRpc`, the follower → leader guard.
+- `server/src/schema.ts:1961` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
+  `:2047` — `validateRpc`, the follower → leader guard.
 - `server/src/tools.ts:91` — `registerTools`. A tool with no entry in its `handlers` table is
   forwarded to the plugin as it is (`forward`); `renderResponse` turns a `BridgeResponse.error` into
   an MCP error result.

@@ -4,9 +4,9 @@
 
 ## Setup
 
-- **Candidate:** branch `feat/grid-layout` at `760dab69`. `plugin/dist/code.js` has SHA-256
+- **Candidate:** branch `feat/grid-layout` at `37f2e97d`. `plugin/dist/code.js` has SHA-256
   `43e1e28bf293fda562d2ee5badb9cc1178a9988683d1d232084cbf507facd45b`. Making and placing ran on
-  `c87a7ba3`, whose plugin is the same file; only the server's code output changed after it.
+  `c87a7ba3`, whose plugin is the same file; only the server changed after it: the code output, and the range a track may have.
 - **Relay:** the candidate's own leader on 127.0.0.1:1995, every call through a follower. The Dev
   plugin (**Dev: grid-layout, port 1995**) was started in each file.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -51,6 +51,8 @@ two cells, and a 110 px, a flexible and a `hug` row.
 - The tracks are written as Figma's own `getCSSAsync()` writes them, `fit-content(100%)` for `hug` included.
   For rows that Figma adds by itself it writes `grid-template-rows` with the rows there are now; the relay
   writes `grid-auto-rows`, so the next row matches too.
+- A third grid had an absolute background behind its cards, an absolute badge over them, and a card over two
+  columns: also **0 px** apart, drawn in the same order.
 - `react` has the same classes as `html`.
 
 ## An older plugin
@@ -66,4 +68,5 @@ the layer is unchanged.
 ## What the first run found
 
 Rows that Figma adds by itself were left out of the code. Figma shares the height between them, and a
-browser sized each by its content, 15 px off. `760dab69` writes them.
+browser sized each by its content, 15 px off. `760dab69` writes them. Review then found that an absolute layer
+took a cell in the code; `37f2e97d` keeps it out.
