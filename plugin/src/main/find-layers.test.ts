@@ -175,6 +175,13 @@ test("a layer deleted during a pause is passed over", async () => {
   expect((await find(page(children), {}, gone)).total).toBe(1001);
 });
 
+test("a root moved during a pause still gives places inside it", async () => {
+  const children = Array.from({ length: 1001 }, (_, i) => layer(`n${i}`, { x: 7 }));
+  const root = layer("root", { children });
+  const { layers } = await find(root, { name: "n1000" }, async () => void (root.x = 500));
+  expect(layers).toMatchObject([{ id: "n1000", x: 7 }]);
+});
+
 test("several pages are loaded as they are reached, and each entry names its page", async () => {
   const loaded: string[] = [];
   const unloaded = (name: string) => {

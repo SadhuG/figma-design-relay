@@ -88,20 +88,18 @@ const shortened = (text: string): string =>
 const whole = (value: unknown): number | undefined =>
   isNumber(value) ? Math.round(value) || 0 : undefined;
 
-/** Turns a layer's place on the page into its place inside the root, a turned root included. */
-const placeIn = (root: Layer): ((node: Layer) => { x?: number; y?: number }) => {
+/** A layer's place inside the root, a turned root included. Both are read now: a script may move them. */
+const placeIn = (root: Layer, node: Layer): { x?: number; y?: number } => {
   const from = root.type === "PAGE" ? undefined : root.absoluteTransform;
   const [[a, c, left], [b, d, top]] = from ?? [
     [1, 0, 0],
     [0, 1, 0],
   ];
   const scale = a * d - b * c || 1;
-  return (node) => {
-    const at = node.absoluteTransform;
-    if (!at) return {};
-    const [dx, dy] = [at[0][2] - left, at[1][2] - top];
-    return { x: whole((d * dx - c * dy) / scale), y: whole((a * dy - b * dx) / scale) };
-  };
+  const at = node.absoluteTransform;
+  if (!at) return {};
+  const [dx, dy] = [at[0][2] - left, at[1][2] - top];
+  return { x: whole((d * dx - c * dy) / scale), y: whole((a * dy - b * dx) / scale) };
 };
 
 const tidy = (value: number): number => Math.round(value * 100) / 100;
@@ -225,7 +223,6 @@ export async function findLayers(
 
   for (const root of roots) {
     if (read(() => root.type) === "PAGE") await (root as PageNode).loadAsync();
-    const place = read(() => placeIn(root as unknown as Layer));
     // A list of steps, not recursion: a deep file would overflow the call stack.
     const steps: Step[] = [];
     const enter = (parent: Layer, depth: number, path: string, hidden: boolean) => {
@@ -253,7 +250,7 @@ export async function findLayers(
         const found: FoundLayer = compact({
           ...{ id: node.id, type: node.type, name: node.name, path },
           page: roots.length > 1 ? root.name : undefined,
-          ...place(node),
+          ...placeIn(root as unknown as Layer, node),
           width: whole(node.width),
           height: whole(node.height),
           text: words ? shortened(words) : undefined,

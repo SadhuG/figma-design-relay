@@ -363,15 +363,15 @@ const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
   fail(`Node ${nodeId} not found in this file. Check the id with ${advice}`);
 
 /**
- * A layer inside an instance, looked for through the instance when Figma skips hidden ones (Dev
- * Mode's default): getNodeByIdAsync reads that setting late, so it can't be lifted for the call.
+ * A layer inside an instance, looked for through the instance. getNodeByIdAsync misses a hidden one
+ * when Figma skips those (Dev Mode's default), and reads that setting too late to lift it for the call.
  */
 const findSkipped = async (
   nodeId: string,
   read: <T>(work: () => T) => T
 ): Promise<SceneNode | null> => {
   const outer = /^I(\d+:\d+);/.exec(nodeId)?.[1];
-  if (!outer || !figma.skipInvisibleInstanceChildren) return null;
+  if (!outer) return null;
   const instance = await figma.getNodeByIdAsync(outer).catch(() => null);
   if (instance?.type !== "INSTANCE") return null;
   return read(() => instance.findOne(({ id }) => id === nodeId));

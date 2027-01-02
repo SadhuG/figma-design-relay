@@ -10,7 +10,7 @@
   The design file ran on that code. The FigJam and Slides runs, and the times below, are from `555930f`,
   which differs only in how a layer Figma skips is looked up by its id; the design file passed on it too.
 - **Relay:** the candidate's own leader on 127.0.0.1:2001, every call through a follower. The Dev
-  plugin (**Dev: find-layers, port 2001**) was started in each file on this build.
+  plugin (**Dev: find-layers, port 2001**) was started in each file on the build named above.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
   FigJam board and an untitled Slides deck, each with its tab in front.
 
