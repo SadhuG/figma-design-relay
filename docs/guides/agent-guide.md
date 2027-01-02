@@ -120,6 +120,10 @@ Every tip carries a mark:
 These tools run in design files only, except `set_image_fill` (also FigJam) and `clear_paints`
 (every editor except Dev Mode). _fixed in v0.15.2_ (before that, all of this needed `run_script`)
 
+- **Send every effect back.** `set_effects` replaces the whole list. Read the layer with `get_node`,
+  change the one entry, and send them all. `previousEffects` in the reply undoes it. _fixed in
+  v0.19.0_ (before that, a read left out glass, noise and texture, so sending it back deleted them)
+- **A pattern needs its source.** `set_pattern_fill` repeats a layer that must stay in the file.
 - **Build in this order:** variables, then styles, then components, then instances. Each step can
   refer to the one before it.
 - **Name or id both work** for local variables, collections, modes and styles. A name that matches

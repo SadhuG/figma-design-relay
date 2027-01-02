@@ -572,6 +572,8 @@ const checkEffects = (value: { effects?: Fields[] }, ctx: z.RefinementCtx): void
     }
   });
 
+const patternGap = () => z.number().min(-0.5, "Figma raises this to -0.5");
+
 const gradientTransform = () =>
   z
     .array(z.array(z.number()).length(3))
@@ -1237,6 +1239,27 @@ export const toolInputSchemas = {
     opacity: zeroToOne("Overall paint opacity (default 1)"),
     target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
   }),
+  set_pattern_fill: tool({
+    ...targets(),
+    sourceNodeId: nodeId("The layer to repeat, in this file"),
+    tileType: choice(
+      "RECTANGULAR HORIZONTAL_HEXAGONAL VERTICAL_HEXAGONAL",
+      "How the copies are laid out (default RECTANGULAR)"
+    ),
+    scale: z
+      .number()
+      .min(0.01, "Figma raises this to 0.01")
+      .optional()
+      .describe("Size of each copy: 0.5 is half the source's (default 1)"),
+    spacing: z
+      .object({ x: patternGap(), y: patternGap() })
+      .optional()
+      .describe("Gap between copies, as a fraction of one: 0.1 is 10% (default 0, 0)"),
+    horizontalAlign: choice("START CENTER END", "Where the copies start from (default START)"),
+    verticalAlign: choice("START CENTER END", "The same, top to bottom (default START)"),
+    opacity: zeroToOne("Pattern opacity (default 1)"),
+    target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
+  }).refine(...hasTarget),
   set_effects: tool({
     nodeId: nodeId("The node ID to update"),
     effects: effects().describe(

@@ -292,6 +292,28 @@ describe("bind_variables", () => {
     });
   });
 
+  test.each(["fills", "strokes"])("a pattern beside a bound color stays in %s", async (field) => {
+    const pattern = { type: "PATTERN", sourceNodeId: "2:1" };
+    let held: FakePaint[] = [pattern, { type: "SOLID" }];
+    const write = async (paints: FakePaint[]) => void (held = paints);
+    const node = addNode("1:1", "FRAME", { setFillsAsync: write, setStrokesAsync: write });
+    Object.defineProperty(node, field, {
+      get: () => held,
+      set: (paints: FakePaint[]) => {
+        if (paints.some(({ type }) => type === "PATTERN")) throw new Error("refused by the setter");
+        held = paints;
+      },
+    });
+    await bindVariables({
+      nodeIds: ["1:1"],
+      params: { bindings: { [field]: "color/primary" }, paintIndex: 1 },
+    });
+    expect(held).toEqual([
+      pattern,
+      { type: "SOLID", boundVariables: { color: aliasOf(variables[0]) } },
+    ]);
+  });
+
   test("refuses to bind a gradient paint", async () => {
     const node = addNode("1:1");
     node.fills = [{ type: "GRADIENT_LINEAR" }];

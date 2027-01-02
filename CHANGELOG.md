@@ -30,6 +30,7 @@ Glass stays when an agent edits the shadow.
 
 - `set_effects`, `create_effect_style` and `update_style` take noise, texture, glass, progressive blurs
   and shaders already in the file, and variables inside an effect.
+- `set_pattern_fill` fills or strokes layers with a repeating layer.
 - `set_effects` returns `previousEffects`, which it accepts back, and `previousStyleId` when it
   unlinked an effect style.
 
@@ -39,6 +40,7 @@ Glass stays when an agent edits the shadow.
   and pattern, video and shader fills, and gave a progressive blur as a plain one. An agent that
   changed one effect and sent the list back deleted the others. All of them are now listed, and a kind the
   relay doesn't know comes as its type and `unsupported: true`.
+- `create_image` on an existing layer and `bind_variables` failed beside a pattern fill.
 - Values Figma would silently change, such as a glass depth over 100 or a second texture, are refused
   with the field named.
 - In code output, a pattern, video or shader fill no longer hides the colour beside it.

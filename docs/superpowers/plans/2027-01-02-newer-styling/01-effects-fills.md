@@ -202,10 +202,10 @@ Figma refuses it.
 - Produces: the tool `set_pattern_fill`, design files only:
   `{ nodeId?, nodeIds?, sourceNodeId, tileType?, scale?, spacing?, horizontalAlign?, verticalAlign?, opacity?, target? }`.
 
-- [ ] **Step 1: Write the failing tests for kept patterns.** On a layer whose `fills` setter throws for a
+- [x] **Step 1: Write the failing tests for kept patterns.** On a layer whose `fills` setter throws for a
       list with a `PATTERN` and whose `setFillsAsync` takes it, as Figma's do: `create_image` with
       `targetNodeId` leaves `[pattern, image]`, and `bind_variables` on a solid beside a pattern leaves both.
-- [ ] **Step 2: Write the failing tests for the tool.** Defaults are `tileType` `RECTANGULAR`, `scale` 1,
+- [x] **Step 2: Write the failing tests for the tool.** Defaults are `tileType` `RECTANGULAR`, `scale` 1,
       `spacing` `{ x: 0, y: 0 }`, both alignments `START`, `opacity` 1, `target` `fill`. They reach Figma as
       `scalingFactor`, `horizontalAlignment` and `verticalAlignment`, through `setFillsAsync` or
       `setStrokesAsync`. The reply has `previousPaints`, and `previousStyleId` when a style was linked. The schema
@@ -213,13 +213,13 @@ Figma refuses it.
       write: a source that doesn't exist (`No layer with id "9:9" to repeat. Call find_layers for its id.`),
       and a source that is the
       target or holds it (`A layer can't repeat inside itself.`). A batch reports each failure and keeps going.
-- [ ] **Step 3: Run them.** Run: `cd plugin && bun test; cd ../server && bun test src/schema.test.ts src/rpc.test.ts`.
+- [x] **Step 3: Run them.** Run: `cd plugin && bun test; cd ../server && bun test src/schema.test.ts src/rpc.test.ts`.
       Expected: FAIL.
-- [ ] **Step 4: Implement**, following the `add-mcp-tool` skill. Its description begins: "Fill or stroke
+- [x] **Step 4: Implement**, following the `add-mcp-tool` skill. Its description begins: "Fill or stroke
       layers with a repeating pattern of another layer in the same file, design files only (refused in FigJam,
       Slides and Dev Mode)."
-- [ ] **Step 5: Run both suites**, as in Task 2, Step 7. Expected: 0 fail.
-- [ ] **Step 6: Commit** `feat: set_pattern_fill, and patterns survive other fill edits`.
+- [x] **Step 5: Run both suites**, as in Task 2, Step 7. Expected: 0 fail.
+- [x] **Step 6: Commit** `feat: set_pattern_fill, and patterns survive other fill edits`.
 
 ### Task 4: Live check and ship
 

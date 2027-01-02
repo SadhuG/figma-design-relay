@@ -95,6 +95,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
     "Replace a node's fill (or stroke) with a single solid paint. Provide a hex color and optional paint opacity — fillHex/fillOpacity are accepted as aliases. Use set_gradient_fill for gradient paints.",
   set_gradient_fill:
     "Replace a node's fill (or stroke) with a gradient paint. Provide ordered stops (position 0..1, hex color, optional alpha) and an optional 2x3 gradientTransform matching Figma's gradientTransform format. Useful for setting linear/radial/angular/diamond gradients programmatically.",
+  set_pattern_fill:
+    "Fill or stroke layers with a repeating pattern of another layer in the same file, design files only (refused in FigJam, Slides and Dev Mode). The pattern follows its source: editing that layer changes the pattern, so keep it. Replaces the fills or strokes that were there and returns them per node, so run_script can restore them: previousPaints in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). Supports nodeId or nodeIds with per-node errors.",
   set_effects:
     "Replace a layer's whole effects list: shadows, blurs (progressive too), noise, texture, glass and shaders already in the file. To change one effect, read them with get_node, change that entry and send all of them back: an effect you leave out is removed. Returns previousEffects, which this tool accepts, to undo it, and previousStyleId when the layer was linked to an effect style: writing effects unlinks it.",
   set_stroke_properties:

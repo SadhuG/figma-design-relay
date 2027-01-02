@@ -73,7 +73,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      registers all 102 MCP tools: a handler where one is needed, else forwarded as it is
+  tools.ts      registers all 103 MCP tools: a handler where one is needed, else forwarded as it is
   tool-descriptions.ts what each tool says about itself
   design-context.ts, create-image.ts, save-files.ts, process-image.ts the larger tools' handlers
   same-file.ts  pins a tool's follow-up requests to the file that answered its first one

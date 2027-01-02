@@ -360,6 +360,26 @@ const RPC: Array<{
       .map((effects) => ({ effects })),
     refuses: EFFECTS.refuses.map(([effects, says]): [Params, string] => [{ effects }, says]),
   })),
+  {
+    tool: "set_pattern_fill",
+    ids: ["1:2", "1:3"],
+    base: { sourceNodeId: "1:9" },
+    keeps: [
+      {},
+      {
+        ...{ tileType: "VERTICAL_HEXAGONAL", scale: 0.01, spacing: { x: -0.5, y: 2 } },
+        ...{ horizontalAlign: "END", verticalAlign: "CENTER", opacity: 0, target: "stroke" },
+      },
+    ],
+    refuses: [
+      [{ sourceNodeId: undefined }, "sourceNodeId is required"],
+      [{ sourceNodeId: "Dot" }, "sourceNodeId"],
+      [{ scale: 0.009 }, "scale: Figma raises this to 0.01"],
+      [{ spacing: { x: 0, y: -0.6 } }, "spacing.y: Figma raises this to -0.5"],
+      [{ tileType: "BRICK" }, "tileType"],
+    ],
+  },
+  { tool: "set_pattern_fill", base: { sourceNodeId: "1:9" }, refuses: [[{}, "nodeId or nodeIds"]] },
   { tool: "not_a_real_tool", keeps: [{ anything: 1 }] },
 ];
 
