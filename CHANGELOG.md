@@ -38,7 +38,8 @@ Glass stays when an agent edits the shadow.
 
 - `set_effects`, and `update_style` with effects, are refused when the file's plugin or the leading relay
   session is older than 0.19.0: its reads leave effects out, so the new list could delete them. Read
-  the effects again after updating.
+  the effects again after updating. Only a 0.19.0 session refuses: one still running an older relay goes
+  on writing, so quit every AI tool after updating.
 
 ### Fixed
 

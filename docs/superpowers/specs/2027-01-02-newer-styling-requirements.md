@@ -63,7 +63,8 @@ Release 1 · Must
 
 `set_effects`, `create_effect_style` and `update_style` take every effect in the shape `get_node` gives
 it, variables included. Reading a layer's effects and writing them back leaves the layer as it was,
-with colours to the nearest `#rrggbb`.
+with colours to the nearest `#rrggbb`. An effect listed as `unsupported` is the exception: sending it
+back is refused.
 Values Figma would silently cut or merge are refused, before anything changes.
 
 ### R-STYLE-03 · A replaced list can be put back
