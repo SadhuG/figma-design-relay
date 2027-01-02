@@ -1,6 +1,6 @@
 # Effects and fills (0.19.0) live check: 2027-01-02
 
-**Status: passed**, apart from shaders, which could not be checked yet.
+**Status: passed.**
 
 ## Setup
 
@@ -41,6 +41,23 @@ unlinked.
 | A list with an id Figma can't find, cleared, then `previousEffects` sent | Taken, without that id and with the same radius        |
 | The deleted variable moved to another kind of blur                       | Taken: Figma still finds it, and keeps the radius sent |
 
+## Shaders
+
+Applied by hand from Figma's own shaders: **Halftone** and **Duotone filter** as effects, **Mesh gradient**
+as a fill. Each effect passed every row.
+
+| Case                                                    | Result                                      |
+| ------------------------------------------------------- | ------------------------------------------- |
+| Read, then written back                                 | Identical in Figma, colours included        |
+| A shadow added, then softened                           | The shader stays as it was                  |
+| One setting changed; hidden; cleared, then put back     | As asked; identical after `previousEffects` |
+| `create_effect_style`                                   | Made, with every setting                    |
+| A shader id that doesn't exist                          | Refused by Figma, the layer is unchanged    |
+| The shader fill: read, `create_image`, `bind_variables` | Listed with its settings; stays as it was   |
+
+**3D transform** and **Perspective**, which Figma lists with the effects, are settings of their own
+(`transform3d`, `scene3d`). Reads don't mention them, and `set_effects` left both as they were.
+
 ## Patterns
 
 | Case                                                       | Result                                                 |
@@ -79,7 +96,3 @@ The first run, on `e67b10b`, had no older plugin in it and failed three cases, w
   word on which fill each is.
 - Figma takes a variable id that doesn't exist without a word, and sets the blur to 0.
 - Figma cuts a pattern's scale and spacing to 20.
-
-## Not checked live
-
-- **Shaders.** The account lists none, so no shader has been read from Figma or written back.

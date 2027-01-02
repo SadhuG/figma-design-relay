@@ -230,7 +230,7 @@ Figma refuses it.
       reply; compare `node.effects` before and after with `run_script`. Include a bound radius, a hidden
       effect, an effect style, and `previousEffects` sent back.
 - [x] **Step 3: Patterns live**: a fill, a stroke, and `create_image` and `bind_variables` on a layer that has one.
-- [ ] **Step 4: Shader.** This account lists none. Ask the user to add one shader effect from Figma's own to
+- [x] **Step 4: Shader.** This account lists none. Ask the user to add one shader effect from Figma's own to
       a layer in DS, and round-trip it. If that isn't possible, ask for an explicit exception for shaders
       before opening the PR.
 - [x] **Step 5: Other editors**: `get_node` on a board and a deck, and `set_pattern_fill` refused in both.
