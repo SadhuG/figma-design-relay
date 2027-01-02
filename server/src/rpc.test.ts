@@ -75,6 +75,7 @@ describe("the leader's /rpc", () => {
       "/rpc/v15",
       "/rpc/v15.2",
       "/rpc/v19",
+      "/rpc/v20",
       "/rpc/pinned",
       "/rpc/jobs",
     ]) {
@@ -464,6 +465,9 @@ describe("a leader older than the call", () => {
     );
     expect(await refused("set_effects", { effects: [{ type: "DROP_SHADOW" }] })).toContain(
       "older than 0.19.0"
+    );
+    expect(await refused("set_auto_layout", { gridColumns: ["1fr"] })).toContain(
+      "older than 0.20.0"
     );
     expect(await refused("get_node", undefined, { exact: true, session: "s1" })).toContain(
       "cannot hold this request to the plugin session"

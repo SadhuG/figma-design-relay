@@ -35,6 +35,24 @@ const choice = <S extends string>(list: S, about: string) => words(list).optiona
 const count = (max: number, about: string) =>
   z.number().int().min(1).max(max).optional().describe(about);
 const record = () => z.record(z.unknown());
+/** A grid's columns or rows. Figma takes 0 without a word and makes the track another size. */
+const tracks = (about: string) =>
+  z
+    .array(
+      z
+        .union([z.number(), z.string()])
+        .refine(
+          (track) =>
+            typeof track === "number"
+              ? track > 0
+              : track === "hug" || (/^\d*\.?\d+fr$/.test(track) && parseFloat(track) > 0),
+          { message: 'A track is pixels over 0 (80), a flexible share ("1fr") or "hug".' }
+        )
+    )
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(about);
 
 const color = () =>
   z
@@ -1296,22 +1314,38 @@ export const toolInputSchemas = {
   set_auto_layout: tool({
     nodeId: nodeId("The node ID to update (must be a frame)"),
     layoutMode: choice(
-      "NONE HORIZONTAL VERTICAL",
-      "Auto-layout direction. 'NONE' disables auto-layout."
+      "NONE HORIZONTAL VERTICAL GRID",
+      "Auto-layout direction. 'GRID' needs gridColumns on a frame that isn't a grid yet. 'NONE' disables auto-layout."
     ),
-    itemSpacing: number("Gap between children along the primary axis (pixels)"),
+    gridColumns: tracks(
+      'A grid\'s columns, left to right, one entry each: 80 is pixels, "1fr" a flexible share, "hug" fits the content. Example: ["1fr", "1fr", "1fr"].'
+    ),
+    gridRows: tracks(
+      "A grid's rows, top to bottom, in the same form. Leave out to have rows added as needed; giving them fixes their number."
+    ),
+    gridColumnGap: atLeast0("Gap between a grid's columns (pixels)"),
+    gridRowGap: atLeast0("Gap between a grid's rows (pixels)"),
+    itemSpacing: number(
+      "Gap between children along the primary axis (pixels). Not in a grid: use gridColumnGap and gridRowGap."
+    ),
     counterAxisSpacing: number("Gap between wrapped rows/columns (only when layoutWrap=WRAP)"),
     paddingTop: z.number().min(0).optional(),
     paddingRight: z.number().min(0).optional(),
     paddingBottom: z.number().min(0).optional(),
     paddingLeft: z.number().min(0).optional(),
     primaryAxisAlignItems: choice(
-      "MIN MAX CENTER SPACE_BETWEEN",
-      "Alignment along the primary axis"
+      "MIN MAX CENTER SPACE_BETWEEN SPACE_EVENLY SPACE_AROUND",
+      "Alignment along the primary axis. Not in a grid: align a layer in its cell with place_in_grid."
     ),
     counterAxisAlignItems: choice("MIN MAX CENTER BASELINE", "Alignment along the counter axis"),
-    primaryAxisSizingMode: choice("FIXED AUTO", "AUTO = hug contents along primary axis"),
-    counterAxisSizingMode: choice("FIXED AUTO", "AUTO = hug contents along counter axis"),
+    primaryAxisSizingMode: choice(
+      "FIXED AUTO",
+      "AUTO = hug contents along primary axis (a grid's width)"
+    ),
+    counterAxisSizingMode: choice(
+      "FIXED AUTO",
+      "AUTO = hug contents along counter axis (a grid's height)"
+    ),
     layoutWrap: choice("NO_WRAP WRAP", "Allow children to wrap onto multiple rows/columns"),
   }).refine(...someProperty("auto-layout property")),
   set_layout_sizing: tool({

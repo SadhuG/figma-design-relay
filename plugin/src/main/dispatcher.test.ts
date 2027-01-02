@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { setSystemTime, spyOn } from "bun:test";
+import { fakeFrame, fakeLayer } from "./layout/fake-grid";
 import { PROGRESS_INTERVAL_MS } from "./read-progress";
 
 /* ---- A fake Figma: `api` is the `figma` global, `nodes` the document's layers by id. ---- */
@@ -421,6 +422,22 @@ test("layout helpers reach the plugin by request type; a section takes no auto l
   const refused = await refusal("set_auto_layout", { layoutMode: "VERTICAL" }, ["3:1"]);
   expect(refused).toMatch(/section/i);
   expect(section.layoutMode).toBeUndefined();
+});
+
+test("set_auto_layout makes a grid, and spaces a row evenly", async () => {
+  const frame = fakeFrame([fakeLayer("a"), fakeLayer("b")]);
+  nodes.set("1:1", frame);
+  const gridColumns = ["1fr", 80];
+  const { applied } = await ok("set_auto_layout", { layoutMode: "GRID", gridColumns }, ["1:1"]);
+  expect(applied).toMatchObject({ layoutMode: "GRID", grid: { columns: gridColumns } });
+  // Whatever the call says, a grid is changed by the grid's rules.
+  expect(await refusal("set_auto_layout", { itemSpacing: 4 }, ["1:1"])).toContain("gridColumnGap");
+  const row = layer("3:1", "FRAME", { layoutMode: "HORIZONTAL", primaryAxisAlignItems: "MIN" });
+  for (const primaryAxisAlignItems of ["SPACE_EVENLY", "SPACE_AROUND"]) {
+    await ok("set_auto_layout", { primaryAxisAlignItems }, ["3:1"]);
+    expect(row.primaryAxisAlignItems).toBe(primaryAxisAlignItems);
+  }
+  expect(await refusal("set_auto_layout", { gridRowGap: 4 }, ["3:1"])).toContain("gridRowGap");
 });
 
 /** Text whose writes are logged after the fonts loaded for them. */

@@ -130,6 +130,25 @@ const RPC: Array<{
     keeps: [{}, { deep: true, maxFindings: 200 }],
     refuses: [{ maxFindings: 0 }, { maxFindings: 201 }],
   },
+  {
+    tool: "set_auto_layout",
+    ids: ["1:2"],
+    keeps: [
+      { layoutMode: "GRID", gridColumns: [80, "1fr", "0.5fr", "hug"], gridRows: ["12.5fr"] },
+      { gridColumnGap: 0, gridRowGap: 12 },
+      { gridColumns: many(100).map(() => 10) },
+      { primaryAxisAlignItems: "SPACE_EVENLY" },
+      { primaryAxisAlignItems: "SPACE_AROUND" },
+    ],
+    refuses: [
+      ...[0, -1, "0fr", "0.0fr", "fr", "1px", "auto", "1 fr", "HUG"].map(
+        (track): [Params, string] => [{ gridColumns: [track] }, '"1fr"']
+      ),
+      { gridColumns: [] },
+      { gridRows: many(101).map(() => 10) },
+      ...[{ gridColumnGap: -1 }, { gridRowGap: -1 }, { primaryAxisAlignItems: "EVENLY" }],
+    ],
+  },
   { tool: "get_code_connect_map", ids: ["1:2"], keeps: [{}] },
   { tool: "get_code_connect_suggestions", ids: ["1:2"], keeps: [{}] },
   { tool: "get_code_connect_suggestions", ids: [], refuses: [{}] },

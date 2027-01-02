@@ -4,6 +4,7 @@ import { solidPaint } from "./appearance/paints";
 import { isFigJam } from "./figma/editor";
 import { getSceneNodeById, isSceneNode, supportsChildren } from "./figma/lookup";
 import { registry, type Operation } from "./registry";
+import { applyGrid, isGridCall } from "./layout/grid";
 import { jumpToNode } from "./session/jumpToNode";
 import {
   describeEffectStyle,
@@ -474,14 +475,14 @@ const TEXT_AUTO_RESIZE = ["NONE", "WIDTH_AND_HEIGHT", "HEIGHT", "TRUNCATE"];
 const AXIS_SIZING = ["FIXED", "AUTO"];
 
 const AUTO_LAYOUT_PROPERTIES = {
-  layoutMode: ["NONE", "HORIZONTAL", "VERTICAL"],
+  layoutMode: ["NONE", "HORIZONTAL", "VERTICAL"], // GRID goes to applyGrid
   itemSpacing: "number",
   counterAxisSpacing: "number",
   paddingTop: "number",
   paddingRight: "number",
   paddingBottom: "number",
   paddingLeft: "number",
-  primaryAxisAlignItems: ["MIN", "MAX", "CENTER", "SPACE_BETWEEN"],
+  primaryAxisAlignItems: ["MIN", "MAX", "CENTER", "SPACE_BETWEEN", "SPACE_EVENLY", "SPACE_AROUND"],
   counterAxisAlignItems: ["MIN", "MAX", "CENTER", "BASELINE"],
   primaryAxisSizingMode: AXIS_SIZING,
   counterAxisSizingMode: AXIS_SIZING,
@@ -893,7 +894,9 @@ const handlers = {
       fail(`Auto-layout is not supported on sections in Figma's API: ${node.id}`);
     }
     assertHas(node, "layoutMode", "auto-layout");
-    return assign(node, p, AUTO_LAYOUT_PROPERTIES);
+    return isGridCall(node, p)
+      ? applyGrid(node as FrameNode, p)
+      : assign(node, p, AUTO_LAYOUT_PROPERTIES);
   }),
   create_page: async ({ params }) => {
     const page = figma.createPage();
