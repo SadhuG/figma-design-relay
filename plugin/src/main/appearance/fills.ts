@@ -26,8 +26,23 @@ export const applyPaints = (node: SceneNode, paints: Paint[], target: PaintTarge
 export const applyPaint = (node: SceneNode, paint: Paint, target: PaintTarget): void =>
   applyPaints(node, [paint], target);
 
+/**
+ * Replaces the node's fills or strokes, for a list that may hold a pattern. Figma's setters refuse
+ * one; its async calls take it, since they load the layer it repeats first.
+ */
+export const writePaints = async (
+  node: SceneNode,
+  paints: Paint[],
+  target: PaintTarget
+): Promise<void> => {
+  if (!paints.some(({ type }) => type === "PATTERN")) return applyPaints(node, paints, target);
+  if (target === "stroke" && "strokes" in node) return node.setStrokesAsync(paints);
+  if (target === "fill" && "fills" in node) return node.setFillsAsync(paints);
+  throw new Error(`Node does not support ${target}s: ${node.id}`);
+};
+
 /** The node's fills or strokes; "mixed" across text ranges is reported as a symbol. */
-const readPaints = (node: SceneNode, target: PaintTarget) => {
+export const readPaints = (node: SceneNode, target: PaintTarget) => {
   if (target === "stroke" && "strokes" in node) return node.strokes;
   if (target === "fill" && "fills" in node) return node.fills;
   throw new Error(`Node does not support ${target}s: ${node.id} (${node.type})`);

@@ -49,7 +49,7 @@ export const CAPABILITIES: Record<string, Capability> = {
   ...all(["figma", "figjam"], "set_text_properties fit_to_content create_section set_image_fill"),
   ...all(
     ["figma"],
-    "set_gradient_fill set_effects set_stroke_properties set_auto_layout create_frame create_shape create_image create_svg import_html_layers import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track remove_manual_keyframe_track set_timeline_duration"
+    "set_gradient_fill set_pattern_fill set_effects set_stroke_properties set_auto_layout create_frame create_shape create_image create_svg import_html_layers import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track remove_manual_keyframe_track set_timeline_duration"
   ),
   // Components, styles, variables and sizing, from upstream.
   ...all(

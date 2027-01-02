@@ -1,5 +1,5 @@
 import { parseHexColor } from "../appearance/colors";
-import { buildEffect } from "../appearance/effects";
+import { buildEffect, checkEffectVariables } from "../appearance/effects";
 import { gradientTransformFromAngle, readTransform, solidPaint } from "../appearance/paints";
 import { requireFigmaDesign } from "../figma/editor";
 import { requireConfirm } from "../params";
@@ -279,6 +279,7 @@ export const createEffectStyle = async ({ params }: OperationInput<"create_effec
   const toolName = "create_effect_style";
   requireFigmaDesign(toolName);
   const { name } = params;
+  await checkEffectVariables(params.effects);
   const effects = params.effects.map(buildEffect);
   await requireUniqueName(name, "EFFECT", toolName);
   return finishCreate(toolName, figma.createEffectStyle(), name, params.description, (style) => {
@@ -322,7 +323,10 @@ export const updateStyle = async ({ params }: OperationInput<"update_style">) =>
       break;
     }
     case "EFFECT":
-      if (params.effects !== undefined) style.effects = params.effects.map(buildEffect);
+      if (params.effects !== undefined) {
+        await checkEffectVariables(params.effects, style.effects);
+        style.effects = params.effects.map(buildEffect);
+      }
       break;
     case "GRID":
       break;

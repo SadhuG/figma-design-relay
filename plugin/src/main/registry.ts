@@ -7,6 +7,7 @@
 import type { PluginParamsMap } from "../../../server/src/schema";
 import { setEffects } from "./appearance/effects";
 import { clearPaints, setGradientFill, setSolidFill } from "./appearance/fills";
+import { setPatternFill } from "./appearance/pattern";
 import { setStrokeProperties } from "./appearance/strokes";
 import { createComponentFromNode } from "./components/fromNode";
 import { createInstance, setInstanceProperties } from "./components/instances";
@@ -52,6 +53,7 @@ type OperationOf<K extends keyof PluginParamsMap> = (input: OperationInput<K>) =
 export const registry = {
   set_solid_fill: setSolidFill,
   set_gradient_fill: setGradientFill,
+  set_pattern_fill: setPatternFill,
   set_effects: setEffects,
   set_stroke_properties: setStrokeProperties,
   add_component_property: addComponentProperty,

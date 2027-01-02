@@ -3,12 +3,14 @@ import {
   describeForCodeConnect,
   serializeAnnotations,
   serializeComponentIdentity,
+  serializeEffects,
   serializeExportSettings,
   serializeFigJamNode,
   serializeInstanceIdentity,
   serializeLayoutIntent,
   serializeReactions,
   serializeRenderBounds,
+  serializeStyles,
   type Raw,
 } from "./node-fields";
 
@@ -221,5 +223,193 @@ describe("describeForCodeConnect", () => {
     const instance = { id: "5:5", type: "INSTANCE", name: "Button" };
     expect(() => describeForCodeConnect(instance, "1:2")).toThrow(/main component.*1:2/);
     expect(() => describeForCodeConnect(frame)).toThrow(/COMPONENT or COMPONENT_SET/);
+  });
+});
+
+const glass = {
+  type: "GLASS",
+  visible: true,
+  radius: 6,
+  refraction: 0.9,
+  depth: 40,
+  lightAngle: 45,
+  lightIntensity: 0.8,
+  dispersion: 0.3,
+  boundVariables: {},
+};
+const { visible: _visible, boundVariables: _bound, ...glassOut } = glass;
+const alias = { type: "VARIABLE_ALIAS", id: "VariableID:1:2" };
+const black = { r: 0, g: 0, b: 0, a: 0.4 };
+const white = { r: 1, g: 1, b: 1, a: 0.5 };
+const noise = { type: "NOISE", visible: true, color: black, noiseSize: 2, density: 0.5 };
+const shadow = {
+  type: "DROP_SHADOW",
+  visible: true,
+  color: black,
+  offset: { x: 0, y: 4 },
+  radius: 8,
+  spread: 1,
+  blendMode: "NORMAL",
+};
+const shadowOut = {
+  type: "DROP_SHADOW",
+  offset: { x: 0, y: 4 },
+  radius: 8,
+  spread: 1,
+  blendMode: "NORMAL",
+  color: "#000000",
+  opacity: 0.4,
+};
+const texture = { type: "TEXTURE", visible: true, noiseSize: 3, radius: 10, clipToShape: true };
+const fade = {
+  type: "LAYER_BLUR",
+  blurType: "PROGRESSIVE",
+  startRadius: 0,
+  radius: 20,
+  startOffset: { x: 0.5, y: 0 },
+  endOffset: { x: 0.5, y: 1 },
+};
+
+describe("effects", () => {
+  test.each<[string, object, object]>([
+    ["glass", glass, glassOut],
+    ["a hidden effect", { ...glass, visible: false }, { ...glassOut, visible: false }],
+    [
+      "a bound blur",
+      {
+        type: "LAYER_BLUR",
+        blurType: "NORMAL",
+        visible: true,
+        radius: 8,
+        boundVariables: { radius: alias },
+      },
+      { type: "LAYER_BLUR", radius: 8, boundVariables: { radius: "VariableID:1:2" } },
+    ],
+    ["a progressive blur", { ...fade, visible: true }, fade],
+    [
+      "one-colour noise",
+      { ...noise, noiseType: "MONOTONE", noiseSizeVector: { x: 2, y: 5 } },
+      {
+        type: "NOISE",
+        noiseType: "MONOTONE",
+        color: "#000000",
+        opacity: 0.4,
+        noiseSize: 2,
+        noiseSizeVector: { x: 2, y: 5 },
+        density: 0.5,
+      },
+    ],
+    [
+      "duotone noise",
+      { ...noise, noiseType: "DUOTONE", secondaryColor: white },
+      {
+        type: "NOISE",
+        noiseType: "DUOTONE",
+        color: "#000000",
+        opacity: 0.4,
+        secondaryColor: "#ffffff",
+        secondaryOpacity: 0.5,
+        noiseSize: 2,
+        density: 0.5,
+      },
+    ],
+    [
+      "multitone noise",
+      { ...noise, noiseType: "MULTITONE", opacity: 0.5, noiseSizeVector: { x: 2, y: 2 } },
+      {
+        type: "NOISE",
+        noiseType: "MULTITONE",
+        color: "#000000",
+        colorOpacity: 0.4,
+        opacity: 0.5,
+        noiseSize: 2,
+        density: 0.5,
+      },
+    ],
+    ["texture", texture, { type: "TEXTURE", noiseSize: 3, radius: 10, clipToShape: true }],
+    [
+      "a shader",
+      {
+        type: "SHADER",
+        visible: true,
+        id: "S:1",
+        properties: { "1:0": 0.5 },
+        propertyMetadata: { "1:0": { name: "Speed" } },
+      },
+      { type: "SHADER", id: "S:1", properties: { "1:0": 0.5 } },
+    ],
+    ["a shadow behind the layer", { ...shadow, showShadowBehindNode: true }, shadowOut],
+    [
+      "a shadow cut out by the layer",
+      { ...shadow, showShadowBehindNode: false },
+      { ...shadowOut, showShadowBehindNode: false },
+    ],
+    [
+      "a kind from the future",
+      { type: "HOLOGRAM", visible: true },
+      { type: "HOLOGRAM", unsupported: true },
+    ],
+  ])("%s is read", (_name, effect, out) => {
+    expect(serializeEffects([effect as Effect])).toEqual([out as Raw]);
+  });
+
+  test("a layer with one plain shadow reads as it always did", () => {
+    expect(serializeStyles({ effects: [shadow] })).toEqual({ effects: [shadowOut] });
+    expect(JSON.stringify(serializeStyles({ effects: [shadow] }).effects[0])).toBe(
+      JSON.stringify(shadowOut)
+    );
+  });
+});
+
+describe("fills", () => {
+  const pattern = {
+    type: "PATTERN",
+    visible: true,
+    sourceNodeId: "1:9",
+    tileType: "RECTANGULAR",
+    scalingFactor: 0.5,
+    spacing: { x: 0.1, y: 0 },
+    horizontalAlignment: "START",
+    verticalAlignment: "CENTER",
+    opacity: 0.8,
+  };
+  const { visible: _shown, ...patternOut } = pattern;
+
+  test.each<[string, object, object]>([
+    ["a pattern", pattern, patternOut],
+    [
+      "a bound colour",
+      { type: "SOLID", color: white, opacity: 0.2, boundVariables: { color: alias } },
+      {
+        ...{ type: "SOLID", color: "#ffffff", opacity: 0.2 },
+        boundVariables: { color: "VariableID:1:2" },
+      },
+    ],
+    [
+      "a video",
+      {
+        type: "VIDEO",
+        visible: true,
+        scaleMode: "FILL",
+        videoHash: "abc",
+        opacity: 1,
+      },
+      { type: "VIDEO", scaleMode: "FILL", videoHash: "abc", opacity: 1 },
+    ],
+    [
+      "a shader",
+      { type: "SHADER", id: "S:1", properties: { a: 1 }, propertyMetadata: {}, opacity: 1 },
+      { type: "SHADER", id: "S:1", properties: { a: 1 }, opacity: 1 },
+    ],
+    ["a kind from the future", { type: "HOLOGRAM" }, { type: "HOLOGRAM", unsupported: true }],
+  ])("%s is read, as a fill and as a stroke", (_name, paint, out) => {
+    expect(serializeStyles({ fills: [paint], strokes: [paint] })).toEqual({
+      fills: [out],
+      strokes: [out],
+    });
+  });
+
+  test("a hidden pattern is left out, as every hidden fill is", () => {
+    expect(serializeStyles({ fills: [{ ...pattern, visible: false }] })).toEqual({ fills: [] });
   });
 });

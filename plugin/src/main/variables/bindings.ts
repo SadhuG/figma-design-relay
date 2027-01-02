@@ -1,3 +1,4 @@
+import { writePaints } from "../appearance/fills";
 import { runBatch } from "../batch";
 import { requireFigmaDesign } from "../figma/editor";
 import { getSceneNodeById } from "../figma/lookup";
@@ -253,7 +254,7 @@ const bindablePaint = (
   return existing;
 };
 
-const bindPaint = (
+const bindPaint = async (
   node: SceneNode,
   field: PaintField,
   index: number,
@@ -265,8 +266,7 @@ const bindPaint = (
   // An empty slot gets a solid paint whose color the variable then overrides.
   const paint: SolidPaint = existing ?? { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
   paints[index] = figma.variables.setBoundVariableForPaint(paint, "color", variable);
-  if (field === "fills" && "fills" in node) node.fills = paints;
-  if (field === "strokes" && "strokes" in node) node.strokes = paints;
+  await writePaints(node, paints, field === "fills" ? "fill" : "stroke");
 };
 
 const scopeWarning = ({ field, variable, given }: Binding): string | undefined => {
@@ -345,7 +345,7 @@ const bindOnNode = async (nodeId: string, requested: Binding[], paintIndex: numb
   for (const { field, variable } of bindings) {
     const previous = await refOf(readBinding(node, field, paintIndex));
     if (field.kind === "paint") {
-      bindPaint(node, field.name, paintIndex, variable);
+      await bindPaint(node, field.name, paintIndex, variable);
     } else {
       node.setBoundVariable(field.name, variable);
     }

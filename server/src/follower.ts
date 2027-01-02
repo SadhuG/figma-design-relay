@@ -7,6 +7,7 @@ import {
   errorText,
   GUARDED_RPC_PATH,
   GUARDED_RPC_PATH_0_15_2,
+  GUARDED_RPC_PATH_0_19,
   isReservedRelayKey,
   PINNED_RPC_PATH,
   pinMismatch,
@@ -58,6 +59,13 @@ function noJobsRefusal(requestType: string): string {
   }
 }
 
+/** The route an older leader lacks, by the release that added what the call needs. */
+const GUARDED_PATHS = {
+  "0.15.0": GUARDED_RPC_PATH,
+  "0.15.2": GUARDED_RPC_PATH_0_15_2,
+  "0.19.0": GUARDED_RPC_PATH_0_19,
+};
+
 /**
  * The route for a call, and why it is refused if the leader is too old to have that route: such
  * a leader answers 404 before dispatching anything, where its /rpc would drop what it can't read.
@@ -72,8 +80,7 @@ function routeFor(
   const feature = requiredFeature(requestType, params);
   if (feature) {
     const refusal = `${olderLeaderRefusal(feature)}${keyed ? ` ${EARLIER_ATTEMPT}` : ""}`;
-    const newer = RELAY_FEATURES[feature].since === "0.15.2";
-    return { path: newer ? GUARDED_RPC_PATH_0_15_2 : GUARDED_RPC_PATH, refusal };
+    return { path: GUARDED_PATHS[RELAY_FEATURES[feature].since], refusal };
   }
   if (keyed) return { path: RPC_JOBS_PATH, refusal: noJobsRefusal(requestType) };
   if (requestType === "get_job" || requestType === "cancel_job") {

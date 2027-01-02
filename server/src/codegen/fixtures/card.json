@@ -7,7 +7,7 @@
     "autoLayout": { "direction": "VERTICAL", "gap": 12 },
     "padding": { "top": 16, "right": 16, "bottom": 16, "left": 16 },
     "cornerRadius": 8,
-    "fills": [{ "type": "SOLID", "color": "#101820" }]
+    "fills": [{ "type": "SOLID", "color": "#101820", "boundVariables": { "color": "V:1" } }]
   },
   "design": {
     "boundVariables": [

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ListedFile } from "./types.js";
-import { requiredFeature, versionSummary } from "./versions.js";
+import { requiredFeature, unsupportedRefusal, versionSummary } from "./versions.js";
 
 const file = (more: Partial<ListedFile> = {}): ListedFile =>
   ({ fileKey: "k1", fileName: "Brand", pluginVersion: "0.12.0", ...more }) as ListedFile;
@@ -51,4 +51,38 @@ test("only a stroke weight for one side needs a plugin that knows the sides", ()
   expect(requiredFeature("set_stroke_properties", { strokeTopWeight: 0 })).toBe("sideStrokes");
   expect(requiredFeature("set_stroke_properties", { strokeWeight: 2 })).toBeUndefined();
   expect(requiredFeature("set_solid_fill", { strokeTopWeight: 1 })).toBeUndefined();
+});
+
+test("an effect that older releases would change or drop needs 0.19", () => {
+  const blur = { type: "LAYER_BLUR", radius: 4 };
+  const needs = (effect: object) =>
+    requiredFeature("create_effect_style", { effects: [blur, effect] });
+  expect(needs({ ...blur, blurType: "PROGRESSIVE", startRadius: 0 })).toBe("newerEffects");
+  expect(needs({ ...blur, boundVariables: { radius: "VariableID:1:2" } })).toBe("newerEffects");
+  expect(needs({ type: "DROP_SHADOW", showShadowBehindNode: false })).toBe("newerEffects");
+  expect(needs({ type: "GLASS" })).toBe("newerEffects");
+  expect(needs({ type: "DROP_SHADOW", visible: false, spread: 1 })).toBeUndefined();
+});
+
+// An older plugin's reads leave glass out, so the list an agent built from one would delete it.
+test("replacing any list of effects needs 0.19, whatever is in it", () => {
+  for (const tool of ["set_effects", "update_style"]) {
+    for (const effects of [[], [{ type: "DROP_SHADOW", radius: 4 }], [{ type: "GLASS" }]]) {
+      expect(requiredFeature(tool, { effects })).toBe("replaceEffects");
+    }
+  }
+  expect(requiredFeature("update_style", { name: "Soft" })).toBeUndefined();
+});
+
+test.each([
+  ["plugin", { leaderVersion: "0.19.0", pluginVersion: "0.18.0" }],
+  ["leader", { leaderVersion: "0.18.0", pluginVersion: "0.19.0" }],
+])("behind an older %s, the refused list is not to be sent again", (_, versions) => {
+  const { leaderVersion, pluginVersion } = versions;
+  const target = { leaderVersion, file: { fileKey: "k", fileName: "A", pluginVersion } };
+  const refusal = unsupportedRefusal(target, "replaceEffects");
+  expect(refusal).toContain("Don't send this list again");
+  expect(refusal).toContain("read the effects again");
+  expect(refusal).not.toContain("try again");
+  expect(unsupportedRefusal(target, "newerEffects")).toContain("Then try again");
 });

@@ -80,7 +80,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   create_text_style:
     "Create a local Text Style: font family, style and size, plus optional line height, letter spacing, case, decoration, paragraph spacing, and typography fields bound to variables — design files only (refused in FigJam, Slides and Dev Mode). If the exact font style is missing, a close match of the same family is used and reported as fontFallback.",
   create_effect_style:
-    "Create a local Effect Style from shadows and blurs, using the same effect shape as set_effects — design files only (refused in FigJam, Slides and Dev Mode).",
+    "Create a local Effect Style from any effects set_effects takes, in the same shape — design files only (refused in FigJam, Slides and Dev Mode).",
   update_style:
     "Update a local paint, text or effect style by ID or name: rename, change the description, or change the values that style type supports (solid/gradient, typography fields and bindings, effects) — design files only (refused in FigJam, Slides and Dev Mode). Nodes linked to the style update with it. Returns the previous and updated style.",
   delete_styles:
@@ -95,8 +95,10 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
     "Replace a node's fill (or stroke) with a single solid paint. Provide a hex color and optional paint opacity — fillHex/fillOpacity are accepted as aliases. Use set_gradient_fill for gradient paints.",
   set_gradient_fill:
     "Replace a node's fill (or stroke) with a gradient paint. Provide ordered stops (position 0..1, hex color, optional alpha) and an optional 2x3 gradientTransform matching Figma's gradientTransform format. Useful for setting linear/radial/angular/diamond gradients programmatically.",
+  set_pattern_fill:
+    "Fill or stroke layers with a repeating pattern of another layer in the same file, design files only (refused in FigJam, Slides and Dev Mode). The pattern follows its source: editing that layer changes the pattern, so keep it. Replaces the fills or strokes that were there and returns them per node, so run_script can restore them: previousPaints in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). Supports nodeId or nodeIds with per-node errors.",
   set_effects:
-    "Replace a node's effects list (drop/inner shadows, layer/background blurs). Pass an empty array to clear all effects. Each entry mirrors the shape returned by get_node's `effects` field.",
+    "Replace a layer's whole effects list: shadows, blurs (progressive too), noise, texture, glass and shaders already in the file. To change one effect, read them with get_node, change that entry and send all of them back: an effect you leave out is removed. Returns previousEffects, which this tool accepts, to undo it, and previousStyleId when the layer was linked to an effect style: writing effects unlinks it.",
   set_stroke_properties:
     "Patch stroke geometry properties: weight, per-side weights (frames, components, instances, rectangles), align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
   set_auto_layout:
