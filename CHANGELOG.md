@@ -22,6 +22,32 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.20.0] - 2027-01-02
+
+Real grids: make them, fill them, and get them back as code.
+
+### Added
+
+- `set_auto_layout` makes and changes grids: `layoutMode: "GRID"` with `gridColumns`, and `gridRows`,
+  `gridColumnGap` and `gridRowGap`. Layers fall into the cells, and rows are added as needed unless
+  `gridRows` fixes them. It also sets `SPACE_EVENLY` and `SPACE_AROUND`.
+- `place_in_grid` moves one layer to a cell, spans it over several, or aligns it in its cell. The other
+  layers stay where they are.
+- Reads give a grid's tracks, gaps and flow in `autoLayout.grid`, and each layer's cell and span in
+  `layout.grid`.
+
+### Changed
+
+- A grid's `autoLayout` no longer lists `gap`, `wrap` and the axis alignments, which do nothing in a grid.
+- Calls that make or change a grid, or set even spacing, are refused when the file's plugin or the
+  leading relay session is older than 0.20.0, which would drop that part. Quit every AI tool after updating.
+
+### Fixed
+
+- In code output a grid was written as a flex row. It is now CSS grid, or its Tailwind form, with each
+  layer's span, cell and alignment.
+- `find_layers` gave a fixed gap for layers spaced evenly or around; it now says `auto`.
+
 ## [0.19.0] - 2027-01-02
 
 Glass stays when an agent edits the shadow.
@@ -945,7 +971,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...v0.17.0
