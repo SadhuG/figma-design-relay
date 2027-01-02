@@ -113,7 +113,7 @@ export const cellOf: (node: Raw) =>
       Expected: FAIL.
 - [ ] **Step 4: Implement `applyGrid`.** The order matters: `layoutMode`; `gridAutoTracks = "NONE"`; for a new grid,
       `gridItemsPositioning = "ROW_AUTO_FLOW"`; column count, then row count; sizes; gaps and padding; last,
-      `gridAutoTracks = "ROWS"` for a new grid without `gridRows`, or where it was on before.
+      `gridAutoTracks = "ROWS"` only without `gridRows`, for a new grid or where it was on before.
       Frames that aren't grids keep today's `assign` path.
 - [ ] **Step 5: Describe it.** Add to `set_auto_layout`: "layoutMode='GRID' with gridColumns makes a grid:
       layers flow into cells and rows are added as needed, unless gridRows fixes them." Add a grid section to
