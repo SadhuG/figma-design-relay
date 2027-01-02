@@ -4,8 +4,8 @@
 
 ## Setup
 
-- **Candidate:** branch `fix/newer-styling` at `e8af4e5f`, after the first review round. `plugin/dist/code.js` has SHA-256
-  `6a283129a81c62f9db46ccc61b7bc48736f37c3aec2fabc41a07c7a96412e1f7`.
+- **Candidate:** branch `fix/newer-styling` at `07175849`, after two review rounds. `plugin/dist/code.js` has SHA-256
+  `a5cb547dd93253300c4239bb7348f32d5881dcb4c22c584340dbcd76760497b5`.
 - **Relay:** the candidate's own leader on 127.0.0.1:2002, every call through a follower. The Dev
   plugin (**Dev: newer-styling, port 2002**) was started in each file.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -32,13 +32,14 @@ bound to a variable, one with its colour bound, a hidden glass beside a blur, an
 effect style. `previousEffects` put back a cleared list, and `previousStyleId` named the style that was
 unlinked.
 
-| Variables in an effect                              | Result                                                 |
-| --------------------------------------------------- | ------------------------------------------------------ |
-| A name, or an id no variable has                    | Refused, the layer is unchanged                        |
-| A colour variable on a radius                       | Refused, the layer is unchanged                        |
-| The same in `create_effect_style` or `update_style` | Refused, no style made or changed                      |
-| A deleted variable the layer still holds            | Written back as it was                                 |
-| That variable moved to another kind of blur         | Taken: Figma still finds it, and keeps the radius sent |
+| Variables in an effect                                                   | Result                                                 |
+| ------------------------------------------------------------------------ | ------------------------------------------------------ |
+| A name, or an id no variable has                                         | Refused, the layer is unchanged                        |
+| A colour variable on a radius                                            | Refused, the layer is unchanged                        |
+| The same in `create_effect_style` or `update_style`                      | Refused, no style made or changed                      |
+| A deleted variable the layer still holds                                 | Written back as it was                                 |
+| A list with an id Figma can't find, cleared, then `previousEffects` sent | Taken, without that id and with the same radius        |
+| The deleted variable moved to another kind of blur                       | Taken: Figma still finds it, and keeps the radius sent |
 
 ## Patterns
 
@@ -61,7 +62,8 @@ plain one doesn't. Code output gave each colour its own token, in `css`, `react`
 ## An older plugin
 
 A test client that reports plugin 0.18.0 was connected. `set_effects` and `update_style` with a plain
-shadow were refused and never reached it: its reads leave glass out, so the new list could delete it.
+shadow were refused and never reached it: its reads leave glass out, so the new list could delete it. The refusal says to relaunch and read the
+effects again, not to resend the list.
 `create_effect_style` with the same shadow, which replaces nothing, was sent.
 
 ## Other editors
