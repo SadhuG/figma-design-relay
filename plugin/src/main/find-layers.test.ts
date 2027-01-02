@@ -255,9 +255,9 @@ describe("details", () => {
       "VERTICAL gap 16 padding 24 16 24 16"
     );
     expect(await layout({ layoutWrap: "WRAP" })).toBe("HORIZONTAL wrap gap 8 padding 0 0 0 0");
-    expect(await layout({ primaryAxisAlignItems: "SPACE_BETWEEN" })).toBe(
-      "HORIZONTAL gap auto padding 0 0 0 0"
-    );
+    for (const primaryAxisAlignItems of ["SPACE_BETWEEN", "SPACE_EVENLY", "SPACE_AROUND"]) {
+      expect(await layout({ primaryAxisAlignItems })).toBe("HORIZONTAL gap auto padding 0 0 0 0");
+    }
     const grid = { layoutMode: "GRID", gridRowGap: 4, gridColumnGap: 12 };
     expect(await layout(grid)).toBe("GRID gap 4 12 padding 0 0 0 0");
   });

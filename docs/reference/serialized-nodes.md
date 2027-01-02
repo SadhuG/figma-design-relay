@@ -118,9 +118,28 @@ measurements and emits fixed sizes where the designer meant "fill container".
 | `positioning`                                    | `layoutPositioning` is not `"AUTO"` | At the default `"AUTO"`                                           |
 | `reverseZIndex`                                  | `itemReverseZIndex` is `true`       | `false` or absent                                                 |
 | `minWidth`, `maxWidth`, `minHeight`, `maxHeight` | The constraint is set to a number   | The constraint is `null`                                          |
+| `grid`                                           | The layer holds a cell of a grid    | It holds none: not in a grid, absolute, or hidden in a flow       |
 
 The whole `layout` block is omitted when every one of these is at its default — which is the common
 case, and the reason a page of plain frames does not grow.
+
+`grid` is `{ row, column }`, **counting from 0** as Figma does, so the first cell is row 0, column 0.
+`rowSpan` and `columnSpan` are there when over 1, and `horizontalAlign` and `verticalAlign` (`MIN`,
+`CENTER`, `MAX`) when the layer is aligned in its cell.
+
+## `styles.autoLayout.grid`
+
+A frame whose `autoLayout.direction` is `GRID` has its tracks, gaps and flow in `autoLayout.grid`, in
+place of `gap`, `wrap` and the axis alignments, which do nothing in a grid:
+
+| Field                 | Meaning                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `columns`, `rows`     | One entry per track: `80` is fixed pixels, `"1fr"` flexible, `"hug"` fits its content                     |
+| `columnGap`, `rowGap` | In pixels                                                                                                 |
+| `flow`                | `AUTO`: the layers fill the cells in layer order. `MANUAL`: each layer stays in the cell it was placed in |
+| `autoRows`            | `true`: Figma adds a row when one is needed and removes one that empties                                  |
+
+`set_auto_layout` takes the tracks back in the same form, as `gridColumns` and `gridRows`.
 
 ## `reactions`
 
