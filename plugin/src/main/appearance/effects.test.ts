@@ -145,12 +145,25 @@ describe("a variable inside an effect", () => {
     expect(node.effects).toEqual([glass, shadow]);
   });
 
-  test("is bound when it fits, and one the layer already has stays though it is gone", async () => {
+  test("is bound when it fits", async () => {
     await blur("VariableID:1:2");
     expect(node.effects).toMatchObject([{ boundVariables: { radius: alias } }]);
-    const gone = { type: "VARIABLE_ALIAS", id: "VariableID:9:9" };
-    node.effects = [{ ...shadow, boundVariables: { radius: gone } }];
-    await blur("VariableID:9:9");
-    expect(node.effects).toMatchObject([{ boundVariables: { radius: gone } }]);
+  });
+
+  test("that is gone stays where the layer has it, and goes nowhere else", async () => {
+    const boundVariables = { radius: { type: "VARIABLE_ALIAS", id: "VariableID:9:9" } };
+    const held = [{ ...shadow, boundVariables }, glass];
+    node.effects = held;
+    const read = serializeEffects(held as unknown as Effect[]) as never[];
+    await setEffects({ nodeIds: ["1:1"], params: { effects: read.toReversed() } });
+    expect(node.effects).toMatchObject(held.toReversed());
+    const was = node.effects;
+    const says = /no variable has the id "VariableID:9:9"/;
+    await expect(blur("VariableID:9:9")).rejects.toThrow(says); // onto another kind of effect
+    const twice = [...read, read[0]];
+    await expect(setEffects({ nodeIds: ["1:1"], params: { effects: twice } })).rejects.toThrow(
+      says
+    );
+    expect(node.effects).toBe(was);
   });
 });

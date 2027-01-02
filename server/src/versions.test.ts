@@ -55,16 +55,21 @@ test("only a stroke weight for one side needs a plugin that knows the sides", ()
 
 test("an effect that older releases would change or drop needs 0.19", () => {
   const blur = { type: "LAYER_BLUR", radius: 4 };
-  const needs = (type: string, effect: object) =>
-    requiredFeature(type, { effects: [blur, effect] });
-  for (const tool of ["set_effects", "create_effect_style", "update_style"]) {
-    expect(needs(tool, { ...blur, blurType: "PROGRESSIVE", startRadius: 0 })).toBe("newerEffects");
-    expect(needs(tool, { ...blur, boundVariables: { radius: "VariableID:1:2" } })).toBe(
-      "newerEffects"
-    );
-    expect(needs(tool, { type: "DROP_SHADOW", showShadowBehindNode: false })).toBe("newerEffects");
-    expect(needs(tool, { type: "GLASS" })).toBe("newerEffects");
-    expect(needs(tool, { type: "DROP_SHADOW", visible: false, spread: 1 })).toBeUndefined();
-    expect(requiredFeature(tool, {})).toBeUndefined();
+  const needs = (effect: object) =>
+    requiredFeature("create_effect_style", { effects: [blur, effect] });
+  expect(needs({ ...blur, blurType: "PROGRESSIVE", startRadius: 0 })).toBe("newerEffects");
+  expect(needs({ ...blur, boundVariables: { radius: "VariableID:1:2" } })).toBe("newerEffects");
+  expect(needs({ type: "DROP_SHADOW", showShadowBehindNode: false })).toBe("newerEffects");
+  expect(needs({ type: "GLASS" })).toBe("newerEffects");
+  expect(needs({ type: "DROP_SHADOW", visible: false, spread: 1 })).toBeUndefined();
+});
+
+// An older plugin's reads leave glass out, so the list an agent built from one would delete it.
+test("replacing any list of effects needs 0.19, whatever is in it", () => {
+  for (const tool of ["set_effects", "update_style"]) {
+    for (const effects of [[], [{ type: "DROP_SHADOW", radius: 4 }], [{ type: "GLASS" }]]) {
+      expect(requiredFeature(tool, { effects })).toBe("replaceEffects");
+    }
   }
+  expect(requiredFeature("update_style", { name: "Soft" })).toBeUndefined();
 });

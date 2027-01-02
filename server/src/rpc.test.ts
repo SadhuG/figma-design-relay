@@ -390,8 +390,9 @@ describe("what a follower asks of the leader", () => {
       ["/rpc", "save_screenshots", { items: [kept] }],
       ["/rpc/v15.2", "save_screenshots", { items: [kept, { ...kept, overwrite: true }] }],
       ["/rpc/v15.2", "save_screenshots", { items: [{ ...kept, overwrite: true }] }, pinned],
-      ["/rpc", "set_effects", { effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
-      ["/rpc/v19", "set_effects", { effects: [{ type: "GLASS", radius: 4 }] }],
+      ["/rpc", "create_effect_style", { effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
+      ["/rpc/v19", "create_effect_style", { effects: [{ type: "GLASS", radius: 4 }] }],
+      ["/rpc/v19", "set_effects", { effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
       ["/rpc/jobs", "run_script", { code: "1", requestKey: "k" }],
       ["/rpc/jobs", "get_job", { jobId: "j" }],
       ["/rpc/pinned", "get_node", undefined, { session: "s1" }],
@@ -461,7 +462,7 @@ describe("a leader older than the call", () => {
     expect(await refused("set_stroke_properties", { strokeRightWeight: 6 })).toContain(
       "older than 0.15.2"
     );
-    expect(await refused("set_effects", { effects: [{ type: "GLASS" }] })).toContain(
+    expect(await refused("set_effects", { effects: [{ type: "DROP_SHADOW" }] })).toContain(
       "older than 0.19.0"
     );
     expect(await refused("get_node", undefined, { exact: true, session: "s1" })).toContain(

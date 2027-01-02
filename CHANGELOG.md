@@ -34,6 +34,11 @@ Glass stays when an agent edits the shadow.
 - `set_effects` returns `previousEffects`, which it accepts back, and `previousStyleId` when it
   unlinked an effect style.
 
+### Changed
+
+- `set_effects`, and `update_style` with effects, are refused when the file's plugin or the leading relay
+  session is older than 0.19.0: its reads leave effects out, so the new list could delete them.
+
 ### Fixed
 
 - Reads left out glass, noise, texture and shader effects, hidden effects, the variables in an effect,

@@ -267,8 +267,9 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   schema drops it and an older plugin ignores it, so the "next part" would quietly be the first
   part; the bridge refuses it on an older socket (read again without a cursor, or relaunch).
   A follower sends every call with such a parameter (`requiredFeature`)
-  on `/rpc/v15` (`GUARDED_RPC_PATH`), `/rpc/v15.2` for one added in 0.15.2, or `/rpc/v19` for the
-  effects 0.19.0 added (`GUARDED_PATHS` in `follower.ts`), which a current leader serves exactly like `/rpc` and a
+  on `/rpc/v15` (`GUARDED_RPC_PATH`), `/rpc/v15.2` for one added in 0.15.2, or `/rpc/v19` for
+  effects (`GUARDED_PATHS` in `follower.ts`; replacing a list needs it whatever the list holds, since an
+  older plugin's reads left effects out), which a current leader serves exactly like `/rpc` and a
   leader older than that answers 404 before dispatch, so a leader swap between the lookup and the
   send can't strip the parameter; the follower turns the 404 into a `validation` refusal.
   (Release 3's `/rpc/jobs` stays for 0.14 keyed calls when its branch merges.) A checked call goes to the checked file's own key, and

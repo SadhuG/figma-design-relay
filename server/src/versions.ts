@@ -53,6 +53,11 @@ export const RELAY_FEATURES = {
     since: "0.15.2",
     what: "replace existing files (save_screenshots overwrite)",
   },
+  // Nothing is dropped here: the list itself came from a read that left effects out.
+  replaceEffects: {
+    since: "0.19.0",
+    what: "read every effect (its reads leave out glass, noise, texture and hidden effects, so a new list could delete them)",
+  },
   newerEffects: {
     since: "0.19.0",
     what: "write glass, noise, texture, shader and progressive blur effects, variables inside an effect, or showShadowBehindNode",
@@ -111,8 +116,9 @@ export function requiredFeature(
         ? "sideStrokes"
         : undefined;
     case "set_effects":
-    case "create_effect_style":
     case "update_style":
+      return params.effects !== undefined ? "replaceEffects" : undefined;
+    case "create_effect_style":
       return Array.isArray(params.effects) && params.effects.some(isNewerEffect)
         ? "newerEffects"
         : undefined;

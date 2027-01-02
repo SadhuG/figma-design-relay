@@ -54,14 +54,16 @@ fill's own tool.
 Release 1 · Must
 
 Every read reports every effect on a layer, hidden ones marked `visible: false`, and every visible fill and
-stroke. A kind the relay does not know is still listed, by its type and `unsupported: true`.
+stroke. A kind the relay does not know is still listed, by its type and `unsupported: true`. Text whose
+letters differ still reads as `"mixed"`; the tools that replace its fills return them range by range.
 
 ### R-STYLE-02 · What was read can be written back
 
 Release 1 · Must
 
 `set_effects`, `create_effect_style` and `update_style` take every effect in the shape `get_node` gives
-it, variables included. Reading a layer's effects and writing them back leaves the layer as it was.
+it, variables included. Reading a layer's effects and writing them back leaves the layer as it was,
+with colours to the nearest `#rrggbb`.
 Values Figma would silently cut or merge are refused, before anything changes.
 
 ### R-STYLE-03 · A replaced list can be put back

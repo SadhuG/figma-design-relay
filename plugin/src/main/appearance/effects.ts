@@ -77,25 +77,26 @@ export const buildEffect = ({
 
 /**
  * Refuses a variable inside an effect that doesn't exist or doesn't fit: Figma takes one without a
- * word and sets what it was bound to to 0. One that `held` has already may be gone from the file
- * and still be right.
+ * word and sets what it was bound to to 0. One that is gone from the file may stay where `held` has
+ * it: on that field of an effect of that type, once for each time it is there.
  */
 export const checkEffectVariables = async (
   effects: readonly EffectInput[],
   held: readonly Effect[] = []
 ): Promise<void> => {
-  const kept = new Set(
-    serializeEffects(held).flatMap(({ boundVariables = {} }) => Object.values(boundVariables))
+  const kept = serializeEffects(held).flatMap(({ type, boundVariables = {} }) =>
+    Object.entries(boundVariables).map(([field, id]) => `${type} ${field} ${id}`)
   );
-  const bound = effects.flatMap(({ boundVariables = {} }, i) =>
-    Object.entries(boundVariables).map(([field, id]) => ({ i, field, id }))
+  const bound = effects.flatMap(({ type, boundVariables = {} }, i) =>
+    Object.entries(boundVariables).map(([field, id]) => ({ type, i, field, id }))
   );
   await Promise.all(
-    bound.map(async ({ i, field, id }) => {
+    bound.map(async ({ type, i, field, id }) => {
       const where = `effects.${i}.boundVariables.${field}`;
       const variable = await figma.variables.getVariableByIdAsync(id);
       if (!variable) {
-        if (kept.has(id)) return;
+        const at = kept.indexOf(`${type} ${field} ${id}`);
+        if (at !== -1) return void kept.splice(at, 1);
         throw new Error(
           `${where}: no variable has the id "${id}". Call get_variable_defs for its id. Nothing was changed.`
         );
