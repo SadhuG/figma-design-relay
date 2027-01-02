@@ -72,6 +72,8 @@ describe("distribute", () => {
     const [a, b, c] = ["a", "b", "c"].map((id) => child(p, id, TILE));
     const auto = frame("auto", { layoutMode: "HORIZONTAL" });
     const inFlow = ["e", "f", "g"].map((id) => child(auto, id, TILE));
+    const cards = frame("grid", { layoutMode: "GRID" });
+    const inGrid = ["h", "i", "j"].map((id) => child(cards, id, TILE));
     const refused: Array<[Fake[], RegExp]> = [
       [[a, b], /at least 3/],
       [[a, b, a], /lists a twice/],
@@ -79,7 +81,8 @@ describe("distribute", () => {
       [[a, b, child(p, "r", TILE, { rotation: 15 })], /r is rotated/],
       [[a, b, { ...c, type: "GONE" }], /not found: c/],
       [[a, b, { id: "page", parent: p }], /page cannot be positioned/],
-      [inFlow, /e sits in an auto-layout frame/],
+      [inFlow, /e sits in an auto-layout frame.*set_auto_layout/],
+      [inGrid, /h sits in a grid.*place_in_grid/],
     ];
     for (const [nodes, message] of refused) {
       await expect(run("distribute_horizontally", nodes)).rejects.toThrow(message);

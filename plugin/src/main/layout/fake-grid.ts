@@ -211,6 +211,7 @@ export function fakeFrame(children: Fake[], extra: Fake = {}): Fake {
     ] as const) {
       Object.defineProperty(child, key, {
         enumerable: true,
+        configurable: true,
         get: () => cell[name],
         set: (span) => {
           frame.writes.push("span");

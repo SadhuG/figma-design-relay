@@ -69,3 +69,17 @@ fall into the cells in layer order:
 
 Later calls change only what they name. Taking away a track that a placed layer uses is refused,
 because Figma would move or cut that layer without saying so.
+
+### One layer: `place_in_grid`
+
+`{ nodeId, row?, column?, rowSpan?, columnSpan?, horizontalAlign?, verticalAlign? }` moves one layer to
+a cell, spans it over several, or aligns it in its cell. Cells count from 0.
+
+- **The other layers stay where they are.** To allow that, the grid stops flowing and stops adding rows
+  by itself; the reply says so (`flowTurnedOff`, `autoRowsTurnedOff`). Aligning alone leaves both on.
+- **A cell another layer holds is refused**, naming that layer. To span a card over its neighbour, move
+  the neighbour first.
+- **A cell outside the grid is refused**, with the grid's size. Add tracks with `set_auto_layout` first.
+
+To get the flow back, set `gridItemsPositioning` to `ROW_AUTO_FLOW` with `run_script`. The layers then
+go back to layer order.

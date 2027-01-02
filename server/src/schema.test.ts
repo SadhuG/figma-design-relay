@@ -149,6 +149,21 @@ const RPC: Array<{
       ...[{ gridColumnGap: -1 }, { gridRowGap: -1 }, { primaryAxisAlignItems: "EVENLY" }],
     ],
   },
+  {
+    tool: "place_in_grid",
+    ids: ["1:2"],
+    keeps: [
+      { row: 0, column: 0, rowSpan: 2, columnSpan: 1 },
+      { columnSpan: 2 },
+      { horizontalAlign: "AUTO", verticalAlign: "MAX" },
+    ],
+    refuses: [
+      ...[{ row: 1 }, { column: 1 }].map((p): [Params, string] => [p, "row and column together"]),
+      ...[{ row: -1, column: 0 }, { row: 0, column: 0.5 }, { rowSpan: 0 }, {}],
+      { verticalAlign: "STRETCH" },
+    ],
+  },
+  { tool: "place_in_grid", base: { columnSpan: 2 }, refuses: [{}] },
   { tool: "get_code_connect_map", ids: ["1:2"], keeps: [{}] },
   { tool: "get_code_connect_suggestions", ids: ["1:2"], keeps: [{}] },
   { tool: "get_code_connect_suggestions", ids: [], refuses: [{}] },

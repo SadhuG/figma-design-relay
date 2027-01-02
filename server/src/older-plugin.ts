@@ -16,6 +16,7 @@ export const TYPES_OLDER_PLUGINS_LACK = new Set([
     "cancel_job",
     "find_layers",
     "set_pattern_fill",
+    "place_in_grid",
     RUN_SCRIPT_FONTS,
   ],
   // The design system tools, in 0.15.2.

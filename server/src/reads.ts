@@ -21,7 +21,7 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set(
   create_text_style create_variable_collection create_variables create_variant_matrix
   delete_component_property delete_nodes delete_styles delete_variables distribute_horizontally
   distribute_vertically duplicate_nodes duplicate_with_offset edit_component_property file_notes
-  fit_to_content group_nodes import_html_layers import_library_asset place_below place_right_of
+  fit_to_content group_nodes import_html_layers import_library_asset place_below place_in_grid place_right_of
   remove_animation_style remove_manual_keyframe_track render_diagram reparent_nodes run_script
   run_script_fonts script_helpers scroll_and_zoom_into_view set_auto_layout set_effects
   set_flow_starting_points set_gradient_fill set_image_fill set_instance_properties

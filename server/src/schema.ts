@@ -32,6 +32,7 @@ const atLeast0 = (about: string) => z.number().min(0).optional().describe(about)
 const zeroToOne = (about: string) => z.number().min(0).max(1).optional().describe(about);
 const flag = (about: string) => z.boolean().optional().describe(about);
 const choice = <S extends string>(list: S, about: string) => words(list).optional().describe(about);
+const index = (about: string) => z.number().int().min(0).optional().describe(about);
 const count = (max: number, about: string) =>
   z.number().int().min(1).max(max).optional().describe(about);
 const record = () => z.record(z.unknown());
@@ -1348,6 +1349,23 @@ export const toolInputSchemas = {
     ),
     layoutWrap: choice("NO_WRAP WRAP", "Allow children to wrap onto multiple rows/columns"),
   }).refine(...someProperty("auto-layout property")),
+  place_in_grid: tool({
+    nodeId: nodeId("The layer to place. Its parent must be a grid."),
+    row: index("Row of its first cell, counted from 0. Pass column too."),
+    column: index("Column of its first cell, counted from 0. Pass row too."),
+    rowSpan: count(100, "How many rows it covers, downwards"),
+    columnSpan: count(100, "How many columns it covers, to the right"),
+    horizontalAlign: choice(
+      "AUTO MIN CENTER MAX",
+      "Where it sits across its cell: MIN is left, MAX right, AUTO Figma's default"
+    ),
+    verticalAlign: choice("AUTO MIN CENTER MAX", "The same down its cell: MIN is top, MAX bottom"),
+  })
+    .refine(...someProperty("cell, span or alignment"))
+    .refine(
+      ({ row, column }) => (row === undefined) === (column === undefined),
+      "Pass row and column together"
+    ),
   set_layout_sizing: tool({
     ...targets(),
     horizontal: choice(
