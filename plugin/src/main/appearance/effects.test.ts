@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { toolInputSchemas } from "../../../../server/src/schema";
 import { serializeEffects } from "../node-fields";
 import { buildEffect, setEffects } from "./effects";
@@ -82,7 +82,12 @@ let node: Record<string, unknown>;
 
 beforeEach(() => {
   node = { id: "1:1", type: "FRAME", name: "Card", effects: [glass, shadow], effectStyleId: "" };
-  Object.assign(globalThis, { figma: { getNodeByIdAsync: async () => node } });
+  const types: Record<string, string> = { "VariableID:1:2": "FLOAT", "VariableID:1:3": "COLOR" };
+  const getVariableByIdAsync = async (id: string) =>
+    types[id] ? { id, name: id, resolvedType: types[id] } : null;
+  Object.assign(globalThis, {
+    figma: { getNodeByIdAsync: async () => node, variables: { getVariableByIdAsync } },
+  });
 });
 
 afterEach(() => {
@@ -121,4 +126,31 @@ test("set_effects returns what it replaced, ready to send back", async () => {
   const again = await setEffects({ nodeIds: ["1:1"], params: undo });
   expect(held).toEqual([glass, shadow]);
   expect(again).not.toHaveProperty("previousStyleId");
+});
+
+describe("a variable inside an effect", () => {
+  const blur = (radius: string) =>
+    setEffects({
+      nodeIds: ["1:1"],
+      params: { effects: [{ type: "LAYER_BLUR", radius: 4, boundVariables: { radius } }] },
+    });
+
+  // Figma takes an unknown id and quietly sets the blur to 0.
+  test.each([
+    ["blur/md", 'effects.0.boundVariables.radius: no variable has the id "blur/md"'],
+    ["VariableID:9:9", 'effects.0.boundVariables.radius: no variable has the id "VariableID:9:9"'],
+    ["VariableID:1:3", "effects.0.boundVariables.radius needs a FLOAT variable"],
+  ])("%s is refused before anything changes", async (id, says) => {
+    await expect(blur(id)).rejects.toThrow(says);
+    expect(node.effects).toEqual([glass, shadow]);
+  });
+
+  test("is bound when it fits, and one the layer already has stays though it is gone", async () => {
+    await blur("VariableID:1:2");
+    expect(node.effects).toMatchObject([{ boundVariables: { radius: alias } }]);
+    const gone = { type: "VARIABLE_ALIAS", id: "VariableID:9:9" };
+    node.effects = [{ ...shadow, boundVariables: { radius: gone } }];
+    await blur("VariableID:9:9");
+    expect(node.effects).toMatchObject([{ boundVariables: { radius: gone } }]);
+  });
 });

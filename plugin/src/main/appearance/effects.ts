@@ -75,6 +75,41 @@ export const buildEffect = ({
   } as Effect;
 };
 
+/**
+ * Refuses a variable inside an effect that doesn't exist or doesn't fit: Figma takes one without a
+ * word and sets what it was bound to to 0. One that `held` has already may be gone from the file
+ * and still be right.
+ */
+export const checkEffectVariables = async (
+  effects: readonly EffectInput[],
+  held: readonly Effect[] = []
+): Promise<void> => {
+  const kept = new Set(
+    serializeEffects(held).flatMap(({ boundVariables = {} }) => Object.values(boundVariables))
+  );
+  const bound = effects.flatMap(({ boundVariables = {} }, i) =>
+    Object.entries(boundVariables).map(([field, id]) => ({ i, field, id }))
+  );
+  await Promise.all(
+    bound.map(async ({ i, field, id }) => {
+      const where = `effects.${i}.boundVariables.${field}`;
+      const variable = await figma.variables.getVariableByIdAsync(id);
+      if (!variable) {
+        if (kept.has(id)) return;
+        throw new Error(
+          `${where}: no variable has the id "${id}". Call get_variable_defs for its id. Nothing was changed.`
+        );
+      }
+      const needs = field === "color" ? "COLOR" : "FLOAT";
+      if (variable.resolvedType !== needs) {
+        throw new Error(
+          `${where} needs a ${needs} variable, and "${variable.name}" is ${variable.resolvedType}. Nothing was changed.`
+        );
+      }
+    })
+  );
+};
+
 export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effects">) => {
   const nodeId = nodeIds[0];
   if (!nodeId) {
@@ -86,6 +121,7 @@ export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effect
     throw new Error(`Node does not support effects: ${node.id}`);
   }
 
+  await checkEffectVariables(params.effects, node.effects);
   const built = params.effects.map(buildEffect);
   const previousEffects = serializeEffects(node.effects);
   // Writing effects unlinks the style.

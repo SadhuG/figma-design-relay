@@ -64,29 +64,23 @@ test("layout: uneven padding, rows, fill sizing, and pixels rounded to two decim
   ]);
 });
 
-test("a fill CSS can't draw doesn't hide the colour beside it", () => {
+test("a fill takes its own token, whatever lies under it", () => {
   const solid = { type: "SOLID", color: "#112233" };
-  const css = (fills: object[], property = "fills[1]") =>
-    code(
-      {
-        styles: { fills },
-        design: { boundVariables: [{ property, variableId: "V:1", variableName: "color/ink" }] },
-      },
-      undefined,
-      "css"
-    );
-  const themed = [".box {", "  background: var(--color-ink);", "}"];
-  expect(css([{ type: "PATTERN" }, solid])).toEqual(themed);
-  expect(css([{ type: "VIDEO" }, solid])).toEqual(themed);
-  expect(css([{ type: "SHADER" }, solid])).toEqual(themed);
-  expect(css([{ type: "HOLOGRAM", unsupported: true }, solid])).toEqual(themed);
-  // The variable belongs to another fill, so this one keeps its own colour.
-  expect(css([{ type: "PATTERN" }, solid], "fills[0]")).toEqual([
-    ".box {",
-    "  background: #112233;",
-    "}",
-  ]);
-  expect(css([{ type: "IMAGE" }, solid])).toEqual([""]);
+  const themed = { ...solid, boundVariables: { color: "V:1" } };
+  // Figma lists bound fills without their place, so `fills[0]` is the first bound one.
+  const bound = [{ property: "fills[0]", variableId: "V:1", variableName: "color/ink" }];
+  const background = (...fills: object[]) =>
+    code({ styles: { fills }, design: { boundVariables: bound } }, undefined, "css")[1]?.trim();
+  for (const under of [
+    { type: "PATTERN" },
+    { type: "VIDEO" },
+    { type: "SHADER" },
+    { type: "HOLOGRAM", unsupported: true },
+  ]) {
+    expect(background(under, themed)).toBe("background: var(--color-ink);");
+  }
+  expect(background(solid, themed)).toBe("background: #112233;");
+  expect(background({ type: "IMAGE" }, themed)).toBeUndefined();
 });
 
 test("CSS gives two layers of one name their own rules", () => {

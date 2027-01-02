@@ -47,8 +47,9 @@ names that parent; otherwise it is omitted.
 ### `boundVariables`
 
 A list, not a map, so paint-level bindings stay addressable. Each entry is
-`{ property, variableId, variableName?, collectionName? }`. Array bindings are indexed by position,
-so a fill bound to a colour token reports `property: "fills[0]"`. `variableName` is the token's full
+`{ property, variableId, variableName?, collectionName? }`. Figma lists the bound fills without saying
+which fill each belongs to, so `fills[0]` is the **first bound fill**, not the first fill; the fill itself
+carries its variable's id (`boundVariables` under `styles.fills`). `variableName` is the token's full
 path — `color/brand/primary`, never a hex string — and `collectionName` is the collection it lives
 in. When the variable cannot be resolved (it belongs to a library the file cannot reach, say), the
 entry keeps `variableId` alone and both names are omitted, so the binding is still visible.
@@ -95,7 +96,7 @@ letters differ.
 
 | `type`         | Fields                                                                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `SOLID`        | `color`, `opacity`                                                                                                                   |
+| `SOLID`        | `color`, `opacity`, and `boundVariables.color`, a variable's id, when it is bound                                                    |
 | `GRADIENT_…`   | `gradientTransform`, `gradientStops` (`color`, `opacity`, `position`), `opacity`                                                     |
 | `IMAGE`        | `scaleMode`, `imageHash`, `imageTransform`, `opacity`                                                                                |
 | `PATTERN`      | `sourceNodeId` (the layer it repeats), `tileType`, `scalingFactor`, `spacing`, `horizontalAlignment`, `verticalAlignment`, `opacity` |

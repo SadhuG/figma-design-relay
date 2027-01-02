@@ -16,10 +16,12 @@ export function solidFill({ styles, design }: SerializedNode): string | undefine
   const fills = styles?.fills;
   // Mixed text fills come as the word "mixed".
   if (!Array.isArray(fills)) return undefined;
-  const at = fills.findIndex(({ type = "", unsupported }) => !unsupported && !NO_CSS.has(type));
-  const fill = fills[at];
+  const fill = fills.find(({ type = "", unsupported }) => !unsupported && !NO_CSS.has(type));
   if (fill?.type !== "SOLID") return undefined;
-  const bound = design?.boundVariables?.find(({ property }) => property === `fills[${at}]`);
+  const id = fill.boundVariables?.color;
+  const bound = id
+    ? design?.boundVariables?.find(({ variableId }) => variableId === id)
+    : undefined;
   return bound?.variableName ? `var(${cssVarName(bound.variableName)})` : fill.color;
 }
 

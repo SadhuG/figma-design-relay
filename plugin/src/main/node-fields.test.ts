@@ -378,6 +378,14 @@ describe("fills", () => {
   test.each<[string, object, object]>([
     ["a pattern", pattern, patternOut],
     [
+      "a bound colour",
+      { type: "SOLID", color: white, opacity: 0.2, boundVariables: { color: alias } },
+      {
+        ...{ type: "SOLID", color: "#ffffff", opacity: 0.2 },
+        boundVariables: { color: "VariableID:1:2" },
+      },
+    ],
+    [
       "a video",
       {
         type: "VIDEO",

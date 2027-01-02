@@ -572,7 +572,8 @@ const checkEffects = (value: { effects?: Fields[] }, ctx: z.RefinementCtx): void
     }
   });
 
-const patternGap = () => z.number().min(-0.5, "Figma raises this to -0.5");
+const patternGap = () =>
+  z.number().min(-0.5, "Figma raises this to -0.5").max(20, "Figma cuts this to 20");
 
 const gradientTransform = () =>
   z
@@ -1249,6 +1250,7 @@ export const toolInputSchemas = {
     scale: z
       .number()
       .min(0.01, "Figma raises this to 0.01")
+      .max(20, "Figma cuts this to 20")
       .optional()
       .describe("Size of each copy: 0.5 is half the source's (default 1)"),
     spacing: z

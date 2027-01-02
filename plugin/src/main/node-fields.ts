@@ -25,9 +25,23 @@ const PAINT_FIELDS: Record<string, string[]> = {
   SHADER: ["id", "properties"],
 };
 
+/** What is bound inside a paint or effect: each field's variable id. */
+const boundIn = ({ boundVariables }: Raw): Raw => {
+  const ids = Object.entries((boundVariables ?? {}) as Raw).flatMap(([field, alias]) =>
+    alias?.id ? [[field, alias.id]] : []
+  );
+  return ids.length > 0 ? { boundVariables: Object.fromEntries(ids) } : {};
+};
+
 const serializePaint = (paint: Paint): Raw => {
   if (paint.type === "SOLID") {
-    return { type: "SOLID", color: toHex(paint.color), opacity: paint.opacity };
+    return {
+      type: "SOLID",
+      color: toHex(paint.color),
+      opacity: paint.opacity,
+      // The node's own list of bound fills doesn't say which fill each belongs to.
+      ...boundIn(paint),
+    };
   }
   if ("gradientStops" in paint) {
     const gradientStops = paint.gradientStops.map(({ color, position }) => ({
@@ -108,16 +122,11 @@ const describeEffect = (effect: Raw): Raw => {
 
 /** Every effect, hidden ones included, in the shape `set_effects` takes back. */
 export const serializeEffects = (effects: readonly Effect[]): Raw[] =>
-  effects.map((effect: Raw) => {
-    const bound = Object.entries(effect.boundVariables ?? {}).flatMap(([field, alias]) =>
-      (alias as Raw | undefined)?.id ? [[field, (alias as Raw).id]] : []
-    );
-    return {
-      ...describeEffect(effect),
-      ...(effect.visible === false && { visible: false }),
-      ...(bound.length > 0 && { boundVariables: Object.fromEntries(bound) }),
-    };
-  });
+  effects.map((effect: Raw) => ({
+    ...describeEffect(effect),
+    ...(effect.visible === false && { visible: false }),
+    ...boundIn(effect),
+  }));
 
 /** The visible paints of a list. */
 const shownPaints = (list: unknown): Raw[] | "mixed" => {

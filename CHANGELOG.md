@@ -41,9 +41,11 @@ Glass stays when an agent edits the shadow.
   changed one effect and sent the list back deleted the others. All of them are now listed, and a kind the
   relay doesn't know comes as its type and `unsupported: true`.
 - `create_image` on an existing layer and `bind_variables` failed beside a pattern fill.
-- Values Figma would silently change, such as a glass depth over 100 or a second texture, are refused
-  with the field named.
-- In code output, a pattern, video or shader fill no longer hides the colour beside it.
+- Values Figma would silently change, such as a glass depth over 100, a second texture or a variable id
+  that doesn't exist, are refused with the field named.
+- In code output, a pattern, video or shader fill no longer hides the colour beside it, and a colour token
+  goes to the fill it is bound to. With an unbound fill beside it, it could go to the wrong one. A bound
+  solid fill now says which variable it uses.
 
 ## [0.18.0] - 2027-01-02
 
