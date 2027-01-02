@@ -223,18 +223,18 @@ Figma refuses it.
 
 ### Task 4: Live check and ship
 
-- [ ] **Step 1: Repeat the reproduction** in DS through a follower: a card with glass and a shadow on a striped
+- [x] **Step 1: Repeat the reproduction** in DS through a follower: a card with glass and a shadow on a striped
       background; `get_node`; `set_effects` with the shadow softened. Expected: Figma still holds `GLASS` and
       `DROP_SHADOW`. Save before and after pictures to the shared previews folder.
-- [ ] **Step 2: Round-trip live**: one layer per effect kind, written by `set_effects` from its own `get_node`
+- [x] **Step 2: Round-trip live**: one layer per effect kind, written by `set_effects` from its own `get_node`
       reply; compare `node.effects` before and after with `run_script`. Include a bound radius, a hidden
       effect, an effect style, and `previousEffects` sent back.
-- [ ] **Step 3: Patterns live**: a fill, a stroke, and `create_image` and `bind_variables` on a layer that has one.
+- [x] **Step 3: Patterns live**: a fill, a stroke, and `create_image` and `bind_variables` on a layer that has one.
 - [ ] **Step 4: Shader.** This account lists none. Ask the user to add one shader effect from Figma's own to
       a layer in DS, and round-trip it. If that isn't possible, ask for an explicit exception for shaders
       before opening the PR.
-- [ ] **Step 5: Other editors**: `get_node` on a board and a deck, and `set_pattern_fill` refused in both.
-- [ ] **Step 6: Record** it in `docs/reference/<date>-newer-styling-live-check.md`, remove the test layers, and
+- [x] **Step 5: Other editors**: `get_node` on a board and a deck, and `set_pattern_fill` refused in both.
+- [x] **Step 6: Record** it in `docs/reference/<date>-newer-styling-live-check.md`, remove the test layers, and
       update the README's row and tool count (103) and the agent guide.
 - [ ] **Step 7: `finish-task`** for 0.19.0.
 

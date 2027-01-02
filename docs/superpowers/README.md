@@ -171,4 +171,4 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   implements
   [`specs/2027-01-02-newer-styling-requirements.md`](specs/2027-01-02-newer-styling-requirements.md),
   drawn from a live reproduction and probes of what Figma accepts. A folder plan with linked HTML
-  pages; not started.
+  pages; phase 1 is in progress, and its shaders are not yet checked live.

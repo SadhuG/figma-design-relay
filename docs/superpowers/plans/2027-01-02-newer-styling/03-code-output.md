@@ -23,7 +23,7 @@ From the [spec](../../specs/2027-01-02-newer-styling-requirements.md):
 
 ## Dependencies
 
-Phases 1 and 2 merged into `dev`: the effect shape, and the parent passed down in both generators.
+Phases 1 and 2 merged into `main`: the effect shape, and the parent passed down in both generators.
 
 ## Tasks
 
@@ -42,9 +42,11 @@ Phases 1 and 2 merged into `dev`: the effect shape, and the parent passed down i
       0.11999999731779099 too: two decimals. At 1, or with no opacity, it stays `#ffffff`. A fill at 0.12 bound to
       `color/surface` is `color-mix(in srgb, var(--color-surface) 12%, transparent)`; at 1 it stays
       `var(--color-surface)`. Text takes the same values as its `color`.
-- [ ] **Step 2: Run them.** Run: `cd server && bun test src/codegen`. Expected: FAIL, `#ffffff`.
-- [ ] **Step 3: Implement**, and run them again. Expected: PASS, with the card fixture unchanged.
-- [ ] **Step 4: Commit** `fix(server): code keeps a fill's opacity`.
+- [ ] **Step 2: The fill on top wins.** Figma's last fill is the top one (seen live in phase 1), and
+      `solidFill` takes the first. Test: with `#111111` below and `#eeeeee` above, the code says `#eeeeee`.
+- [ ] **Step 3: Run them.** Run: `cd server && bun test src/codegen`. Expected: FAIL, `#ffffff`.
+- [ ] **Step 4: Implement**, and run them again. Expected: PASS, with the card fixture unchanged.
+- [ ] **Step 5: Commit** `fix(server): code keeps a fill's opacity`.
 
 ### Task 2: Shadows, blurs and what CSS can't do [R-STYLE-08, R-STYLE-09]
 

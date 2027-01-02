@@ -75,6 +75,6 @@ dependencies.
 
 | #   | Phase                                    | Summary                                                                                               | Release | Status      |
 | --- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------- | ----------- |
-| 1   | [Effects and fills](01-effects-fills.md) | Reads list every effect and fill; `set_effects` takes them all back; patterns survive and can be set. | 1       | not started |
+| 1   | [Effects and fills](01-effects-fills.md) | Reads list every effect and fill; `set_effects` takes them all back; patterns survive and can be set. | 1       | in progress |
 | 2   | [Grid](02-grid.md)                       | Grids are read, made, filled and written as code; spacing can be even.                                | 2       | not started |
 | 3   | [Code output](03-code-output.md)         | Reference code carries opacity, shadows and blurs, and names what CSS can't do.                       | 3       | not started |

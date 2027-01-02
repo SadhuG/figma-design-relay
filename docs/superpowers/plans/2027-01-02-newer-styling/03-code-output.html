@@ -596,10 +596,10 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01-effects-fills.html"
-          ><span>1 · Effects and fills</span><small>0/28</small></a
+          ><span>1 · Effects and fills</span><small>26/28</small></a
         ><a class="" href="02-grid.html"><span>2 · Grid</span><small>0/29</small></a
         ><a class="cur" href="03-code-output.html"
-          ><span>3 · Code output</span><small>0/14</small></a
+          ><span>3 · Code output</span><small>0/15</small></a
         ><b>Spec</b
         ><a href="../../specs/2027-01-02-newer-styling-requirements.html">Requirements</a>
       </nav>
@@ -613,7 +613,7 @@
           </p>
           <div class="meta">
             <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 14 steps done</span
+            ><span class="chip">0 of 15 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-08"
@@ -670,7 +670,7 @@ server/src/codegen/effects.test.ts"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 4" title="Task 1: Fill opacity · 0/4 steps"
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Fill opacity · 0/5 steps"
               ><i style="width: 0%"></i><span>T1</span></a
             ><a
               class="seg"
@@ -759,7 +759,7 @@ server/src/codegen/effects.test.ts"
         <section>
           <h2 id="dependencies">Dependencies</h2>
           <p>
-            Phases 1 and 2 merged into <code>dev</code>: the effect shape, and the parent passed
+            Phases 1 and 2 merged into <code>main</code>: the effect shape, and the parent passed
             down in both generators.
           </p>
         </section>
@@ -774,7 +774,7 @@ server/src/codegen/effects.test.ts"
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-08"
                 title="Code carries opacity, shadows and blurs (must)"
                 >R-STYLE-08</a
-              ><span class="count">0/4 steps</span>
+              ><span class="count">0/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -807,7 +807,16 @@ server/src/codegen/effects.test.ts"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 2: Run them.</strong> Run:
+                  <strong>Step 2: The fill on top wins.</strong> Figma's last fill is the top one
+                  (seen live in phase 1), and <code>solidFill</code> takes the first. Test: with
+                  <code>#111111</code> below and <code>#eeeeee</code> above, the code says
+                  <code>#eeeeee</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run them.</strong> Run:
                   <code>cd server &amp;&amp; bun test src/codegen</code>. Expected: FAIL,
                   <code>#ffffff</code>.
                 </div>
@@ -815,14 +824,14 @@ server/src/codegen/effects.test.ts"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 3: Implement</strong>, and run them again. Expected: PASS, with the
+                  <strong>Step 4: Implement</strong>, and run them again. Expected: PASS, with the
                   card fixture unchanged.
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 4: Commit</strong>
+                  <strong>Step 5: Commit</strong>
                   <code>fix(server): code keeps a fill's opacity</code>.
                 </div>
               </li>

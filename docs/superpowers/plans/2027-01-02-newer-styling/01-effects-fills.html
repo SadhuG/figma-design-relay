@@ -596,9 +596,9 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="cur" href="01-effects-fills.html"
-          ><span>1 · Effects and fills</span><small>0/28</small></a
+          ><span>1 · Effects and fills</span><small>26/28</small></a
         ><a class="" href="02-grid.html"><span>2 · Grid</span><small>0/29</small></a
-        ><a class="" href="03-code-output.html"><span>3 · Code output</span><small>0/14</small></a
+        ><a class="" href="03-code-output.html"><span>3 · Code output</span><small>0/15</small></a
         ><b>Spec</b
         ><a href="../../specs/2027-01-02-newer-styling-requirements.html">Requirements</a>
       </nav>
@@ -608,8 +608,8 @@
           <h1>Effects and fills</h1>
           <p>Release 0.19.0, branch <code>fix/newer-styling</code>. Plugin and server.</p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">4 tasks</span
-            ><span class="chip">0 of 28 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">4 tasks</span
+            ><span class="chip">26 of 28 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-01"
@@ -635,7 +635,7 @@
               >R-STYLE-04</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -704,26 +704,26 @@ docs/reference/&lt;date&gt;-newer-styling-live-check.md"
               class="seg"
               href="#task-1"
               style="flex: 7"
-              title="Task 1: Read every effect and fill · 0/7 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: Read every effect and fill · 7/7 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 8"
-              title="Task 2: Write every effect back · 0/8 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Write every effect back · 8/8 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 6"
-              title="Task 3: Keep and make patterns · 0/6 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Keep and make patterns · 6/6 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
               style="flex: 7"
-              title="Task 4: Live check and ship · 0/7 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 4: Live check and ship · 5/7 steps"
+              ><i style="width: 71.42857142857143%"></i><span>T4</span></a
             >
           </div>
         </section>
@@ -892,7 +892,7 @@ docs/reference/&lt;date&gt;-newer-styling-live-check.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Read every effect and fill</h3>
@@ -901,7 +901,7 @@ docs/reference/&lt;date&gt;-newer-styling-live-check.md"
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-01"
                 title="Nothing is left out without a word (must)"
                 >R-STYLE-01</a
-              ><span class="count">0/7 steps</span>
+              ><span class="count">7/7 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -935,7 +935,7 @@ docs/reference/&lt;date&gt;-newer-styling-live-check.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 1: Write the failing plugin tests.</strong></div>
               </li>
@@ -1000,7 +1000,7 @@ test.each([
               not; a layer with one plain shadow reads exactly as before.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing server test</strong>: a
@@ -1009,7 +1009,7 @@ test.each([
                   <code>IMAGE</code> below a <code>SOLID</code> still gives no background.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Run them.</strong> Run:
@@ -1020,7 +1020,7 @@ test.each([
                   fill is missing.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Implement.</strong> <code>solidFill</code> skips
@@ -1029,11 +1029,11 @@ test.each([
                   else in the code output changes here.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Run them again.</strong> Expected: PASS.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Document</strong> the effect and fill shapes in
@@ -1041,7 +1041,7 @@ test.each([
                   <code>styles.fills</code> heading.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 7: Commit</strong>
@@ -1050,7 +1050,7 @@ test.each([
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Write every effect back</h3>
@@ -1065,7 +1065,7 @@ test.each([
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-03"
                 title="A replaced list can be put back (must)"
                 >R-STYLE-03</a
-              ><span class="count">0/8 steps</span>
+              ><span class="count">8/8 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1094,7 +1094,7 @@ test.each([
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing round-trip test</strong> in
@@ -1111,7 +1111,7 @@ test.each([
               <code>blendMode</code>: Figma refuses it.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing reply test</strong>: on a layer holding glass
@@ -1122,7 +1122,7 @@ test.each([
                   by <code>set_effects</code>'s schema.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Write the failing schema tests.</strong> Each is refused, for all
@@ -1137,7 +1137,7 @@ test.each([
                   (<code>rpc.test.ts</code>).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them.</strong> Run:
@@ -1147,7 +1147,7 @@ test.each([
                   >. Expected: FAIL.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Implement.</strong> Keep one flat object in the schema, as now,
@@ -1157,7 +1157,7 @@ test.each([
                   <code>{ type: &quot;VARIABLE_ALIAS&quot;, id }</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Rewrite the description.</strong> <code>set_effects</code> begins:
@@ -1168,7 +1168,7 @@ test.each([
                   accepts, to undo it.&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 7: Run both suites.</strong> Run:
@@ -1178,7 +1178,7 @@ test.each([
                   >. Expected: 0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 8: Commit</strong>
@@ -1187,7 +1187,7 @@ test.each([
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>Keep and make patterns</h3>
@@ -1196,7 +1196,7 @@ test.each([
                 href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-04"
                 title="Patterns survive, and can be made (must)"
                 >R-STYLE-04</a
-              ><span class="count">0/6 steps</span>
+              ><span class="count">6/6 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1240,7 +1240,7 @@ test.each([
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests for kept patterns.</strong> On a layer
@@ -1251,7 +1251,7 @@ test.each([
                   pattern leaves both.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing tests for the tool.</strong> Defaults are
@@ -1271,7 +1271,7 @@ test.each([
                   >). A batch reports each failure and keeps going.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Run them.</strong> Run:
@@ -1281,7 +1281,7 @@ test.each([
                   >. Expected: FAIL.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Implement</strong>, following the <code>add-mcp-tool</code> skill.
@@ -1290,13 +1290,13 @@ test.each([
                   Dev Mode).&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Run both suites</strong>, as in Task 2, Step 7. Expected: 0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Commit</strong>
@@ -1309,10 +1309,10 @@ test.each([
             <header>
               <span class="tn">TASK 4</span>
               <h3>Live check and ship</h3>
-              <span class="count">0/7 steps</span>
+              <span class="count">5/7 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Repeat the reproduction</strong> in DS through a follower: a card
@@ -1322,7 +1322,7 @@ test.each([
                   the shared previews folder.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Round-trip live</strong>: one layer per effect kind, written by
@@ -1332,7 +1332,7 @@ test.each([
                   <code>previousEffects</code> sent back.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Patterns live</strong>: a fill, a stroke, and
@@ -1347,14 +1347,14 @@ test.each([
                   possible, ask for an explicit exception for shaders before opening the PR.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Other editors</strong>: <code>get_node</code> on a board and a
                   deck, and <code>set_pattern_fill</code> refused in both.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Record</strong> it in
