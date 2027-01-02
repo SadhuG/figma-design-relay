@@ -128,6 +128,16 @@ test("set_effects returns what it replaced, ready to send back", async () => {
   expect(again).not.toHaveProperty("previousStyleId");
 });
 
+// Once the list is replaced, the layer no longer holds the binding that let it be written.
+test("previousEffects is taken back when a variable in it can't be found", async () => {
+  const gone = { type: "VARIABLE_ALIAS", id: "VariableID:9:9" };
+  const boundVariables = { radius: gone, spread: alias };
+  node.effects = [{ ...shadow, boundVariables }];
+  const { previousEffects } = await setEffects({ nodeIds: ["1:1"], params: { effects: [] } });
+  await setEffects({ nodeIds: ["1:1"], params: { effects: previousEffects as EffectInput[] } });
+  expect(node.effects).toEqual([{ ...shadow, boundVariables: { spread: alias } }]);
+});
+
 describe("a variable inside an effect", () => {
   const blur = (radius: string) =>
     setEffects({

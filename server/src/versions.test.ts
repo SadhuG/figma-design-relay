@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ListedFile } from "./types.js";
-import { requiredFeature, versionSummary } from "./versions.js";
+import { requiredFeature, unsupportedRefusal, versionSummary } from "./versions.js";
 
 const file = (more: Partial<ListedFile> = {}): ListedFile =>
   ({ fileKey: "k1", fileName: "Brand", pluginVersion: "0.12.0", ...more }) as ListedFile;
@@ -72,4 +72,17 @@ test("replacing any list of effects needs 0.19, whatever is in it", () => {
     }
   }
   expect(requiredFeature("update_style", { name: "Soft" })).toBeUndefined();
+});
+
+test.each([
+  ["plugin", { leaderVersion: "0.19.0", pluginVersion: "0.18.0" }],
+  ["leader", { leaderVersion: "0.18.0", pluginVersion: "0.19.0" }],
+])("behind an older %s, the refused list is not to be sent again", (_, versions) => {
+  const { leaderVersion, pluginVersion } = versions;
+  const target = { leaderVersion, file: { fileKey: "k", fileName: "A", pluginVersion } };
+  const refusal = unsupportedRefusal(target, "replaceEffects");
+  expect(refusal).toContain("Don't send this list again");
+  expect(refusal).toContain("read the effects again");
+  expect(refusal).not.toContain("try again");
+  expect(unsupportedRefusal(target, "newerEffects")).toContain("Then try again");
 });

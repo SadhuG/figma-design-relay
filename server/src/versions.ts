@@ -140,9 +140,15 @@ export function socketRefusal(
   return feature && unsupportedRefusal({ file: { fileKey: "", ...file }, leaderVersion }, feature);
 }
 
+/** What to do once both sides are new enough. */
+const thenRetry = (feature: RelayFeature): string =>
+  feature === "replaceEffects"
+    ? "Don't send this list again: it may lack effects. Afterwards, read the effects again and make the change in that new list"
+    : "Then try again";
+
 const olderLeader = (who: string, feature: RelayFeature): string => {
   const { since, what } = RELAY_FEATURES[feature];
-  return `The leader relay session ${who}is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;
+  return `The leader relay session ${who}is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version. ${thenRetry(feature)}.`;
 };
 
 /** The refusal for a leader that answers the 0.15 route with 404. */
@@ -177,7 +183,7 @@ export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): 
     const advice =
       feature === "cursor"
         ? "Read again from the start without a cursor, or relaunch the relay plugin"
-        : "Relaunch the relay plugin in that file (or re-import it from the current build), then try again";
+        : `Relaunch the relay plugin in that file (or re-import it from the current build). ${thenRetry(feature)}`;
     return `The relay plugin in ${quoted(file.fileName)} (${shown(file.pluginVersion)}) is older than ${since} and can't ${what}. Nothing was sent. ${advice}.`;
   }
   return undefined;

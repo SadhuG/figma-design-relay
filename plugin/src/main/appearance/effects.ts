@@ -111,6 +111,23 @@ export const checkEffectVariables = async (
   );
 };
 
+/**
+ * The list a layer had, as `set_effects` takes it back. A variable the file can't find is left out,
+ * with what it gave kept as a plain value: once replaced, nothing vouches for it any more.
+ */
+const restorable = (effects: readonly Effect[]) =>
+  Promise.all(
+    serializeEffects(effects).map(async ({ boundVariables = {}, ...effect }) => {
+      const bound = await Promise.all(
+        Object.entries<string>(boundVariables).map(async (entry) =>
+          (await figma.variables.getVariableByIdAsync(entry[1])) ? [entry] : []
+        )
+      );
+      const found = Object.fromEntries(bound.flat());
+      return { ...effect, ...(Object.keys(found).length > 0 && { boundVariables: found }) };
+    })
+  );
+
 export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effects">) => {
   const nodeId = nodeIds[0];
   if (!nodeId) {
@@ -124,7 +141,7 @@ export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effect
 
   await checkEffectVariables(params.effects, node.effects);
   const built = params.effects.map(buildEffect);
-  const previousEffects = serializeEffects(node.effects);
+  const previousEffects = await restorable(node.effects);
   // Writing effects unlinks the style.
   const previousStyleId = ("effectStyleId" in node && str(node.effectStyleId)) || undefined;
   node.effects = built;
