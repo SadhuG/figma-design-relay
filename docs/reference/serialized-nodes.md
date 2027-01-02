@@ -68,6 +68,41 @@ Keyed by role — `fill`, `stroke`, `effect`, `grid`, `text` — mapping to the 
 the rest of the serializer uses. `name` is omitted when the style id does not resolve; a role is
 omitted entirely when its style id is unset.
 
+## `styles.effects`
+
+Every effect on the layer, in Figma's order, in the shape `set_effects` takes back: reading the list,
+changing one entry and sending all of it keeps the rest. Absent when the layer has no effects.
+
+| `type`                          | Fields                                                                                                                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DROP_SHADOW`, `INNER_SHADOW`   | `offset`, `radius`, `spread`, `blendMode`, `color`, `opacity`. A drop shadow cut out by a see-through layer adds `showShadowBehindNode: false`                                                    |
+| `LAYER_BLUR`, `BACKGROUND_BLUR` | `radius`. One that fades adds `blurType: "PROGRESSIVE"`, `startRadius`, `startOffset` and `endOffset`, the offsets from 0 to 1 across the layer                                                   |
+| `NOISE`                         | `noiseType`, `color`, `opacity`, `noiseSize`, `density`. `DUOTONE` adds `secondaryColor` and `secondaryOpacity`; in `MULTITONE`, `opacity` is the effect's own and the colour's is `colorOpacity` |
+| `TEXTURE`                       | `noiseSize`, `radius`, `clipToShape`                                                                                                                                                              |
+| `GLASS`                         | `radius` (the frost), `depth`, `refraction`, `dispersion`, `lightIntensity`, `lightAngle`                                                                                                         |
+| `SHADER`                        | `id`, and `properties` as Figma gives them                                                                                                                                                        |
+| anything newer                  | `unsupported: true` alone. `set_effects` refuses it, so change such a layer's effects with `run_script`                                                                                           |
+
+Any effect also has `visible: false` when it is hidden, and `boundVariables`, a field mapped to its
+variable's id, when something in it is bound: `{ "radius": "VariableID:1:2" }`. Noise and texture have
+`noiseSizeVector` when their size differs between x and y. Colours are `#rrggbb`, so a colour that
+was not a whole 8-bit value is rounded to the nearest one.
+
+## `styles.fills` and `styles.strokes`
+
+Every visible paint, bottom first; hidden ones are left out. The word `"mixed"` stands for text whose
+letters differ.
+
+| `type`         | Fields                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `SOLID`        | `color`, `opacity`                                                                                                                   |
+| `GRADIENT_…`   | `gradientTransform`, `gradientStops` (`color`, `opacity`, `position`), `opacity`                                                     |
+| `IMAGE`        | `scaleMode`, `imageHash`, `imageTransform`, `opacity`                                                                                |
+| `PATTERN`      | `sourceNodeId` (the layer it repeats), `tileType`, `scalingFactor`, `spacing`, `horizontalAlignment`, `verticalAlignment`, `opacity` |
+| `VIDEO`        | `scaleMode`, `videoHash`, `videoTransform`, `opacity`                                                                                |
+| `SHADER`       | `id`, `properties`, `opacity`                                                                                                        |
+| anything newer | `unsupported: true` alone                                                                                                            |
+
 ## `layout`
 
 Hug/fill intent and the sizing constraints. Without these an agent sees only current pixel

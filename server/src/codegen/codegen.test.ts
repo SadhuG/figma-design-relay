@@ -64,6 +64,31 @@ test("layout: uneven padding, rows, fill sizing, and pixels rounded to two decim
   ]);
 });
 
+test("a fill CSS can't draw doesn't hide the colour beside it", () => {
+  const solid = { type: "SOLID", color: "#112233" };
+  const css = (fills: object[], property = "fills[1]") =>
+    code(
+      {
+        styles: { fills },
+        design: { boundVariables: [{ property, variableId: "V:1", variableName: "color/ink" }] },
+      },
+      undefined,
+      "css"
+    );
+  const themed = [".box {", "  background: var(--color-ink);", "}"];
+  expect(css([{ type: "PATTERN" }, solid])).toEqual(themed);
+  expect(css([{ type: "VIDEO" }, solid])).toEqual(themed);
+  expect(css([{ type: "SHADER" }, solid])).toEqual(themed);
+  expect(css([{ type: "HOLOGRAM", unsupported: true }, solid])).toEqual(themed);
+  // The variable belongs to another fill, so this one keeps its own colour.
+  expect(css([{ type: "PATTERN" }, solid], "fills[0]")).toEqual([
+    ".box {",
+    "  background: #112233;",
+    "}",
+  ]);
+  expect(css([{ type: "IMAGE" }, solid])).toEqual([""]);
+});
+
 test("CSS gives two layers of one name their own rules", () => {
   const styles = { cornerRadius: 4 };
   const children = [node({ id: "1:2", styles }), node({ id: "1:3", styles })];

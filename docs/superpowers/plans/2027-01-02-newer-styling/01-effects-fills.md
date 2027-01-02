@@ -61,7 +61,7 @@ Used by every read and every effect setter. All kinds take `visible` (written on
   `horizontalAlignment`, `verticalAlignment`, `opacity`), `VIDEO` (`scaleMode`, `videoHash`,
   `videoTransform`, `opacity`), `SHADER` (`id`, `properties`, `opacity`), or `{ type, unsupported: true }`.
 
-- [ ] **Step 1: Write the failing plugin tests.**
+- [x] **Step 1: Write the failing plugin tests.**
 
 ```ts
 const glass = {
@@ -122,16 +122,16 @@ shader (its `propertyMetadata` left out) and a drop shadow with `showShadowBehin
 and `false` (kept). Through `serializeStyles`: a pattern, a video, a shader and an unknown fill each
 appear in `fills`; a hidden pattern does not; a layer with one plain shadow reads exactly as before.
 
-- [ ] **Step 2: Write the failing server test**: a `PATTERN` fill below a `SOLID` one leaves the solid as the
+- [x] **Step 2: Write the failing server test**: a `PATTERN` fill below a `SOLID` one leaves the solid as the
       background, with the variable bound to `fills[1]`; an `IMAGE` below a `SOLID` still gives no background.
-- [ ] **Step 3: Run them.** Run: `cd plugin && bun test src/main/node-fields.test.ts; cd ../server && bun test src/codegen`.
+- [x] **Step 3: Run them.** Run: `cd plugin && bun test src/main/node-fields.test.ts; cd ../server && bun test src/codegen`.
       Expected: FAIL, `serializeEffects` is not exported, and the solid fill is missing.
-- [ ] **Step 4: Implement.** `solidFill` skips `PATTERN`, `VIDEO`, `SHADER` and unsupported fills to the
+- [x] **Step 4: Implement.** `solidFill` skips `PATTERN`, `VIDEO`, `SHADER` and unsupported fills to the
       first other one, and reads the variable at that position. Nothing else in the code output changes here.
-- [ ] **Step 5: Run them again.** Expected: PASS.
-- [ ] **Step 6: Document** the effect and fill shapes in `serialized-nodes.md`, under a new `styles.effects`
+- [x] **Step 5: Run them again.** Expected: PASS.
+- [x] **Step 6: Document** the effect and fill shapes in `serialized-nodes.md`, under a new `styles.effects`
       and `styles.fills` heading.
-- [ ] **Step 7: Commit** `fix(plugin): reads list every effect and fill on a layer`.
+- [x] **Step 7: Commit** `fix(plugin): reads list every effect and fill on a layer`.
 
 ### Task 2: Write every effect back [R-STYLE-02, R-STYLE-03]
 

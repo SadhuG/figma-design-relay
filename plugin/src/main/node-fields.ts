@@ -7,40 +7,124 @@ export type Raw = Record<string, any>;
 /** `figma.mixed` is a symbol. */
 const unmix = (value: unknown): unknown => (typeof value === "symbol" ? "mixed" : value);
 
-const serializePaint = (paint: Paint): Raw[] => {
+/** A kind Figma added after this was written: named, so that it is not taken for missing. */
+const unknownKind = (type: string): Raw => ({ type, unsupported: true });
+
+/** What each kind of paint says of itself, beyond the solid ones and gradients. */
+const PAINT_FIELDS: Record<string, string[]> = {
+  IMAGE: ["scaleMode", "imageHash", "imageTransform"],
+  VIDEO: ["scaleMode", "videoHash", "videoTransform"],
+  PATTERN: [
+    "sourceNodeId",
+    "tileType",
+    "scalingFactor",
+    "spacing",
+    "horizontalAlignment",
+    "verticalAlignment",
+  ],
+  SHADER: ["id", "properties"],
+};
+
+const serializePaint = (paint: Paint): Raw => {
   if (paint.type === "SOLID") {
-    return [{ type: "SOLID", color: toHex(paint.color), opacity: paint.opacity }];
+    return { type: "SOLID", color: toHex(paint.color), opacity: paint.opacity };
   }
-  if (paint.type === "IMAGE") {
-    return [pick(paint, "type", "scaleMode", "imageHash", "imageTransform", "opacity")];
+  if ("gradientStops" in paint) {
+    const gradientStops = paint.gradientStops.map(({ color, position }) => ({
+      color: toHex(color),
+      opacity: color.a,
+      position,
+    }));
+    return { ...pick(paint, "type", "gradientTransform", "opacity"), gradientStops };
   }
-  if (!("gradientStops" in paint)) return [];
-  const gradientStops = paint.gradientStops.map(({ color, position }) => ({
+  const fields = PAINT_FIELDS[paint.type];
+  return fields ? pick(paint, "type", ...fields, "opacity") : unknownKind(paint.type);
+};
+
+/** Noise and texture sizes per axis, said only when the two differ. */
+const unevenSize = ({ noiseSizeVector: size }: Raw): Raw =>
+  size && size.x !== size.y ? { noiseSizeVector: pick(size, "x", "y") } : {};
+
+const describeNoise = (effect: Raw): Raw => {
+  const { noiseType, color, secondaryColor } = effect;
+  // A multitone's own opacity takes the name, so its colour's goes by another.
+  const opacity =
+    noiseType === "MULTITONE"
+      ? { colorOpacity: color.a, opacity: effect.opacity }
+      : { opacity: color.a };
+  return {
+    type: "NOISE",
+    noiseType,
     color: toHex(color),
-    opacity: color.a,
-    position,
-  }));
-  return [{ ...pick(paint, "type", "gradientTransform", "opacity"), gradientStops }];
+    ...opacity,
+    ...(secondaryColor && {
+      secondaryColor: toHex(secondaryColor),
+      secondaryOpacity: secondaryColor.a,
+    }),
+    ...pick(effect, "noiseSize", "density"),
+    ...unevenSize(effect),
+  };
 };
 
-const serializeEffect = (effect: Effect): Raw[] => {
-  if (effect.type === "DROP_SHADOW" || effect.type === "INNER_SHADOW") {
-    const shape = pick(effect, "type", "offset", "radius", "spread", "blendMode");
-    return [{ ...shape, color: toHex(effect.color), opacity: effect.color.a }];
+const describeEffect = (effect: Raw): Raw => {
+  switch (effect.type) {
+    case "DROP_SHADOW":
+    case "INNER_SHADOW":
+      return {
+        ...pick(effect, "type", "offset", "radius", "spread", "blendMode"),
+        color: toHex(effect.color),
+        opacity: effect.color.a,
+        ...(effect.showShadowBehindNode === false && { showShadowBehindNode: false }),
+      };
+    case "LAYER_BLUR":
+    case "BACKGROUND_BLUR":
+      return effect.blurType === "PROGRESSIVE"
+        ? pick(effect, "type", "blurType", "startRadius", "radius", "startOffset", "endOffset")
+        : pick(effect, "type", "radius");
+    case "NOISE":
+      return describeNoise(effect);
+    case "TEXTURE":
+      return {
+        ...pick(effect, "type", "noiseSize", "radius", "clipToShape"),
+        ...unevenSize(effect),
+      };
+    case "GLASS":
+      return pick(
+        effect,
+        "type",
+        "radius",
+        "depth",
+        "refraction",
+        "dispersion",
+        "lightIntensity",
+        "lightAngle"
+      );
+    case "SHADER":
+      return compact(pick(effect, "type", "id", "properties"));
+    default:
+      return unknownKind(effect.type);
   }
-  const blur = effect.type === "LAYER_BLUR" || effect.type === "BACKGROUND_BLUR";
-  return blur ? [pick(effect, "type", "radius")] : [];
 };
 
-/** The visible entries of a paint or effect list. */
-const shown = <T extends { visible?: boolean }>(
-  list: unknown,
-  describe: (entry: T) => Raw[]
-): Raw[] | "mixed" => {
+/** Every effect, hidden ones included, in the shape `set_effects` takes back. */
+export const serializeEffects = (effects: readonly Effect[]): Raw[] =>
+  effects.map((effect: Raw) => {
+    const bound = Object.entries(effect.boundVariables ?? {}).flatMap(([field, alias]) =>
+      (alias as Raw | undefined)?.id ? [[field, (alias as Raw).id]] : []
+    );
+    return {
+      ...describeEffect(effect),
+      ...(effect.visible === false && { visible: false }),
+      ...(bound.length > 0 && { boundVariables: Object.fromEntries(bound) }),
+    };
+  });
+
+/** The visible paints of a list. */
+const shownPaints = (list: unknown): Raw[] | "mixed" => {
   if (typeof list === "symbol") return "mixed";
-  return (Array.isArray(list) ? (list as T[]) : [])
-    .filter((entry) => entry.visible !== false)
-    .flatMap(describe);
+  return (Array.isArray(list) ? (list as Paint[]) : [])
+    .filter((paint) => paint.visible !== false)
+    .map(serializePaint);
 };
 
 /** Text styles that go out as they are, or as "mixed". */
@@ -69,10 +153,10 @@ export const serializeStyles = (node: Raw): Raw => {
   const styles: Raw = {};
   for (const key of PLAIN_STYLES) if (key in node) styles[key] = unmix(node[key]);
   for (const key of ["fills", "strokes"]) {
-    if (key in node) styles[key] = shown(node[key], serializePaint);
+    if (key in node) styles[key] = shownPaints(node[key]);
   }
   if (node.dashPattern?.length > 0) styles.dashPattern = [...node.dashPattern];
-  if (node.effects?.length > 0) styles.effects = shown(node.effects, serializeEffect);
+  if (node.effects?.length > 0) styles.effects = serializeEffects(node.effects);
   if ("topLeftRadius" in node) {
     const radii = {
       topLeft: node.topLeftRadius,

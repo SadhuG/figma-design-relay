@@ -5,11 +5,21 @@ export const px = (value: number): string => `${Math.round(value * 100) / 100}px
 
 export const cssVarName = (tokenName: string): string => `--${slugOf(tokenName)}`;
 
-/** The first solid fill: its bound token when it has one, never the value behind it. */
+/** Fills CSS has nothing for; the one beside them still shows. */
+const NO_CSS = new Set(["PATTERN", "VIDEO", "SHADER"]);
+
+/**
+ * The first fill CSS can draw, when it is a solid one: its bound token when it has one, never the
+ * value behind it.
+ */
 export function solidFill({ styles, design }: SerializedNode): string | undefined {
-  const fill = styles?.fills?.[0];
+  const fills = styles?.fills;
+  // Mixed text fills come as the word "mixed".
+  if (!Array.isArray(fills)) return undefined;
+  const at = fills.findIndex(({ type = "", unsupported }) => !unsupported && !NO_CSS.has(type));
+  const fill = fills[at];
   if (fill?.type !== "SOLID") return undefined;
-  const bound = design?.boundVariables?.find(({ property }) => property === "fills[0]");
+  const bound = design?.boundVariables?.find(({ property }) => property === `fills[${at}]`);
   return bound?.variableName ? `var(${cssVarName(bound.variableName)})` : fill.color;
 }
 
