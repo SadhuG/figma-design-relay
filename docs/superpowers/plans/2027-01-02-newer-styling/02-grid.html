@@ -1,0 +1,1344 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>2 Grid · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01-effects-fills.html"
+          ><span>1 · Effects and fills</span><small>0/28</small></a
+        ><a class="cur" href="02-grid.html"><span>2 · Grid</span><small>0/29</small></a
+        ><a class="" href="03-code-output.html"><span>3 · Code output</span><small>0/14</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2027-01-02-newer-styling-requirements.html">Requirements</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Newer Figma styling · Phase 2 · Release 2 · 0.20.0</div>
+          <h1>Grid</h1>
+          <p>Release 0.20.0, branch <code>feat/grid-layout</code>. Plugin and server.</p>
+          <div class="meta">
+            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
+            ><span class="chip">0 of 29 steps done</span
+            ><a
+              class="rq p-must"
+              href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
+              title="A grid reads as a grid (must)"
+              >R-STYLE-05</a
+            >
+            <a
+              class="rq p-must"
+              href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
+              title="Grids and even spacing can be made (must)"
+              >R-STYLE-06</a
+            >
+            <a
+              class="rq p-must"
+              href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-07"
+              title="A grid is a grid in code (must)"
+              >R-STYLE-07</a
+            >
+          </div>
+          <div class="sun todo" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>Where this phase works</h4>
+          <p class="k">
+            Files this phase creates or changes, by part of the relay, from Figma to the agent's
+            side. Hover a box for the list.
+          </p>
+          <div class="lanes">
+            <div
+              class="lane"
+              title="plugin/src/main/grid-fields.ts
+plugin/src/main/grid-fields.test.ts
+plugin/src/main/node-fields.ts
+plugin/src/main/find-layers.ts
+plugin/src/main/node-fields.test.ts
+plugin/src/main/find-layers.test.ts
+plugin/src/main/layout/grid.ts
+plugin/src/main/layout/grid.test.ts
+plugin/src/main/code.ts
+plugin/src/main/dispatcher.test.ts
+plugin/src/main/registry.ts
+plugin/src/main/capabilities.ts
+plugin/src/main/capabilities.test.ts"
+            >
+              <span class="n">13</span><b>Plugin in Figma</b><small>13 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="server/src/schema.ts
+server/src/tool-descriptions.ts
+server/src/schema.test.ts
+server/src/rpc.test.ts
+server/src/reads.ts
+server/src/codegen/tokens.ts
+server/src/codegen/css.ts
+server/src/codegen/react.ts
+server/src/codegen/codegen.test.ts"
+            >
+              <span class="n">9</span><b>Relay server</b><small>9 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Status page</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Live tests</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="docs/reference/serialized-nodes.md
+docs/guides/layout.md"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
+            </div>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Tasks, sized by their steps</h4>
+          <p class="k">
+            Each block is one task; its width is its number of steps and the green fill is how many
+            are ticked. Click to jump.
+          </p>
+          <div class="strip">
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Read a grid · 0/5 steps"
+              ><i style="width: 0%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 7"
+              title="Task 2: Make and change a grid · 0/7 steps"
+              ><i style="width: 0%"></i><span>T2</span></a
+            ><a
+              class="seg"
+              href="#task-3"
+              style="flex: 7"
+              title="Task 3: Place a layer in a grid · 0/7 steps"
+              ><i style="width: 0%"></i><span>T3</span></a
+            ><a
+              class="seg"
+              href="#task-4"
+              style="flex: 5"
+              title="Task 4: Write a grid as code · 0/5 steps"
+              ><i style="width: 0%"></i><span>T4</span></a
+            ><a
+              class="seg"
+              href="#task-5"
+              style="flex: 5"
+              title="Task 5: Live check and ship · 0/5 steps"
+              ><i style="width: 0%"></i><span>T5</span></a
+            >
+          </div>
+        </section>
+        <section class="foryou">
+          <h2 id="what-changes-for-you">What changes for you</h2>
+          <ul>
+            <li>
+              &quot;Lay these six cards out in three columns&quot; makes a real Figma grid, and the
+              cards fall into place.
+            </li>
+            <li>
+              &quot;Let the first card span two columns&quot; moves that card and leaves the rest
+              where they are.
+            </li>
+            <li>A grid comes out as a grid in code. Today it comes out as a row.</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="goal-and-scope">Goal and scope</h2>
+          <p>Release 0.20.0, branch <code>feat/grid-layout</code>. Plugin and server.</p>
+          <ul>
+            <li>
+              <strong>In:</strong>
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
+                title="A grid reads as a grid (must)"
+                >R-STYLE-05</a
+              >
+              to
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-07"
+                title="A grid is a grid in code (must)"
+                >R-STYLE-07</a
+              >.
+            </li>
+            <li>
+              <strong>Out:</strong> reordering tracks, binding a track's size to a variable, grids
+              inside Slides and FigJam.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
+          <p>From the <a href="../../specs/2027-01-02-newer-styling-requirements.html">spec</a>:</p>
+          <ul>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
+                  title="A grid reads as a grid (must)"
+                  >R-STYLE-05</a
+                ></strong
+              >
+              Reads give a grid's tracks, gaps and flow, and each layer's cell.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
+                  title="Grids and even spacing can be made (must)"
+                  >R-STYLE-06</a
+                ></strong
+              >
+              Grids and even spacing can be made, and one layer placed without moving others.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-07"
+                  title="A grid is a grid in code (must)"
+                  >R-STYLE-07</a
+                ></strong
+              >
+              Code output writes CSS grid.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="dependencies">Dependencies</h2>
+          <p>Phase 1 merged into <code>main</code>.</p>
+        </section>
+        <section>
+          <h2 id="tasks">Tasks</h2>
+          <article class="task" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3>Read a grid</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-05"
+                title="A grid reads as a grid (must)"
+                >R-STYLE-05</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>plugin/src/main/grid-fields.ts</code>,
+                <code>plugin/src/main/grid-fields.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>plugin/src/main/node-fields.ts</code> (<code>serializeStyles</code>,
+                <code>serializeLayoutIntent</code>),
+                <code>plugin/src/main/find-layers.ts</code> (<code>layoutOf</code>),
+                <code>docs/reference/serialized-nodes.md</code>
+              </li>
+              <li>
+                Test: <code>plugin/src/main/node-fields.test.ts</code>,
+                <code>plugin/src/main/find-layers.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>Produces:</li>
+            </ul>
+            <pre><code>/** 80 is fixed pixels, &quot;1fr&quot; flexible, &quot;hug&quot; fits its content. */
+export type Track = number | `${number}fr` | &quot;hug&quot;;
+export const readTrack: (size: GridTrackSize) =&gt; Track;
+export const toTrackSize: (track: Track) =&gt; GridTrackSize;
+/** On the frame: styles.autoLayout.grid */
+export const gridOf: (node: Raw) =&gt; {
+  columns: Track[];
+  rows: Track[];
+  columnGap: number;
+  rowGap: number;
+  flow: &quot;AUTO&quot; | &quot;MANUAL&quot;;
+  autoRows: boolean;
+};
+/** On a layer in a grid: layout.grid. Spans of 1 and AUTO alignment are left out. */
+export const cellOf: (node: Raw) =&gt;
+  | {
+      row: number;
+      column: number;
+      rowSpan?: number;
+      columnSpan?: number;
+      horizontalAlign?: &quot;MIN&quot; | &quot;CENTER&quot; | &quot;MAX&quot;;
+      verticalAlign?: &quot;MIN&quot; | &quot;CENTER&quot; | &quot;MAX&quot;;
+    }
+  | undefined;</code></pre>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests.</strong> Tracks <code>FIXED 80</code>,
+                  <code>FLEX 2</code> and <code>HUG</code> read as <code>80</code>,
+                  <code>&quot;2fr&quot;</code>, <code>&quot;hug&quot;</code>, and
+                  <code>toTrackSize</code> gives each back. <code>gridItemsPositioning</code>
+                  <code>ROW_AUTO_FLOW</code> is <code>flow: &quot;AUTO&quot;</code>;
+                  <code>gridAutoTracks</code> <code>ROWS</code> is <code>autoRows: true</code>. A
+                  layer at <code>-1, -1</code> has no <code>layout.grid</code>, whatever its parent;
+                  one at row 0, column 1 spanning 2 columns has
+                  <code>{ row: 0, column: 1, columnSpan: 2 }</code>. A horizontal frame's
+                  <code>autoLayout</code> has no <code>grid</code> key and reads as before. In
+                  <code>find_layers</code> details, <code>SPACE_EVENLY</code> and
+                  <code>SPACE_AROUND</code> say <code>gap auto</code>, as
+                  <code>SPACE_BETWEEN</code> does.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them.</strong> Run:
+                  <code
+                    >cd plugin &amp;&amp; bun test src/main/grid-fields.test.ts
+                    src/main/node-fields.test.ts src/main/find-layers.test.ts</code
+                  >. Expected: FAIL, no such module.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong>, and document both fields in
+                  <code>serialized-nodes.md</code>, saying cells count from 0.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat(plugin): reads describe a grid and each layer's cell</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3>Make and change a grid</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
+                title="Grids and even spacing can be made (must)"
+                >R-STYLE-06</a
+              ><span class="count">0/7 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>plugin/src/main/layout/grid.ts</code>,
+                <code>plugin/src/main/layout/grid.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>plugin/src/main/code.ts</code> (<code>AUTO_LAYOUT_PROPERTIES</code>,
+                <code>set_auto_layout</code>), <code>server/src/schema.ts</code>,
+                <code>server/src/tool-descriptions.ts</code>, <code>docs/guides/layout.md</code>
+              </li>
+              <li>
+                Test: <code>plugin/src/main/dispatcher.test.ts</code>,
+                <code>server/src/schema.test.ts</code>, <code>server/src/rpc.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Consumes: <code>Track</code>, <code>toTrackSize</code>, <code>gridOf</code> from
+                Task 1.
+              </li>
+              <li>
+                Produces: <code>set_auto_layout</code> takes
+                <code>layoutMode: &quot;GRID&quot;</code>, <code>gridColumns: Track[]</code> and
+                <code>gridRows: Track[]</code> (1 to 100 each), <code>gridColumnGap</code>,
+                <code>gridRowGap</code>, and <code>SPACE_EVENLY</code> and
+                <code>SPACE_AROUND</code> in <code>primaryAxisAlignItems</code>.
+              </li>
+              <li>
+                Produces:
+                <code
+                  >applyGrid(frame: GridFrame, params: GridParams): Record&lt;string,
+                  unknown&gt;</code
+                >, which checks, then writes.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests</strong> on a fake frame that keeps
+                  Figma's rules from the spec (a new grid is 2 × 2, <code>gridRowCount</code> throws
+                  while <code>gridAutoTracks</code> is <code>ROWS</code>, sizes must match the
+                  count):
+                  <ul>
+                    <li>
+                      Six layers and
+                      <code>gridColumns: [&quot;1fr&quot;, &quot;1fr&quot;, &quot;1fr&quot;]</code>
+                      give 3 columns, flow <code>AUTO</code>, <code>autoRows</code> true.
+                    </li>
+                    <li>
+                      Adding <code>gridRows: [80, &quot;hug&quot;]</code> gives exactly 2 rows and
+                      <code>autoRows</code> false.
+                    </li>
+                    <li>
+                      Changing only <code>gridColumnGap</code> on a manual grid leaves its flow,
+                      tracks and cells.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Write the failing refusals.</strong> Each leaves the frame
+                  untouched:
+                  <ul>
+                    <li>
+                      <code>layoutMode: &quot;GRID&quot;</code> on a frame that isn't one, without
+                      <code>gridColumns</code>:
+                      <code
+                        >Pass gridColumns to make a grid, for example [&quot;1fr&quot;,
+                        &quot;1fr&quot;, &quot;1fr&quot;].</code
+                      >
+                    </li>
+                    <li>
+                      A <code>grid…</code> field on a frame that isn't a grid, without
+                      <code>layoutMode: &quot;GRID&quot;</code>: names the field and says to pass
+                      it.
+                    </li>
+                    <li>
+                      <code>itemSpacing</code> or <code>counterAxisSpacing</code> on a grid:
+                      <code>A grid uses gridColumnGap and gridRowGap.</code>
+                    </li>
+                    <li>
+                      <code>layoutWrap: &quot;WRAP&quot;</code>, or an alignment other than
+                      <code>MIN</code>, on a grid: says that grids don't have it, and to align a
+                      layer with <code>place_in_grid</code>.
+                    </li>
+                    <li>
+                      More layers than cells when <code>gridRows</code> is given and layers flow:
+                      gives both numbers.
+                    </li>
+                    <li>
+                      Fewer tracks than a manual grid's layers use: names those layers and their
+                      cells. Figma changes the layer without a word.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run them.</strong> Run:
+                  <code
+                    >cd plugin &amp;&amp; bun test src/main/layout src/main/dispatcher.test.ts; cd
+                    ../server &amp;&amp; bun test src/schema.test.ts src/rpc.test.ts</code
+                  >. Expected: FAIL.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Implement <code>applyGrid</code>.</strong> The order matters:
+                  <code>layoutMode</code>; <code>gridAutoTracks = &quot;NONE&quot;</code>; for a new
+                  grid, <code>gridItemsPositioning = &quot;ROW_AUTO_FLOW&quot;</code>; column count,
+                  then row count; sizes; gaps and padding; last,
+                  <code>gridAutoTracks = &quot;ROWS&quot;</code> for a new grid without
+                  <code>gridRows</code>, or where it was on before. Frames that aren't grids keep
+                  today's <code>assign</code> path.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Describe it.</strong> Add to <code>set_auto_layout</code>:
+                  &quot;layoutMode='GRID' with gridColumns makes a grid: layers flow into cells and
+                  rows are added as needed, unless gridRows fixes them.&quot; Add a grid section to
+                  <code>docs/guides/layout.md</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 6: Run both suites.</strong> Run:
+                  <code
+                    >cd plugin &amp;&amp; bun run typecheck &amp;&amp; bun test; cd ../server
+                    &amp;&amp; bun run build &amp;&amp; bun test</code
+                  >. Expected: 0 fail.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 7: Commit</strong>
+                  <code>feat: set_auto_layout makes grids and even spacing</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3>Place a layer in a grid</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-06"
+                title="Grids and even spacing can be made (must)"
+                >R-STYLE-06</a
+              ><span class="count">0/7 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>plugin/src/main/layout/grid.ts</code>,
+                <code>plugin/src/main/registry.ts</code>,
+                <code>plugin/src/main/capabilities.ts</code>, <code>server/src/schema.ts</code>,
+                <code>server/src/tool-descriptions.ts</code>, <code>server/src/reads.ts</code>
+              </li>
+              <li>
+                Test: <code>plugin/src/main/layout/grid.test.ts</code>,
+                <code>plugin/src/main/capabilities.test.ts</code>,
+                <code>server/src/schema.test.ts</code>, <code>server/src/rpc.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>Consumes: <code>cellOf</code>, <code>gridOf</code> from Task 1.</li>
+              <li>
+                Produces: the tool <code>place_in_grid</code>, design files only:
+                <code
+                  >{ nodeId, row?, column?, rowSpan?, columnSpan?, horizontalAlign?, verticalAlign?
+                  }</code
+                >, answering <code>{ nodeId, nodeName, previous, applied, flowTurnedOff? }</code>,
+                where <code>previous</code> and <code>applied</code> are
+                <code>cellOf</code> results.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests.</strong> The fake grid drops every layer
+                  to <code>-1, -1</code> when its flow goes from <code>AUTO</code> to
+                  <code>MANUAL</code>, and refuses a span over an occupied cell, as Figma does.
+                  <ul>
+                    <li>
+                      In a flowing grid of 3 columns and 2 rows holding five layers, moving the
+                      fifth to row 1, column 2 leaves the other four in their cells, sets flow to
+                      <code>MANUAL</code> and answers <code>flowTurnedOff: true</code>.
+                    </li>
+                    <li>Moving and spanning in one call places the layer first, then spans it.</li>
+                    <li>
+                      Only <code>horizontalAlign</code> changes no cell and leaves the flow on.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Write the failing refusals</strong>, each changing nothing: the
+                  parent isn't a grid; the layer is absolutely positioned; a cell or span outside
+                  the grid (gives its size and says to add tracks with
+                  <code>set_auto_layout</code>); a cell another layer holds (names that layer). The
+                  schema refuses <code>row</code> without <code>column</code>, a negative cell, a
+                  span under 1, and a call with nothing to change.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run them.</strong> Run:
+                  <code
+                    >cd plugin &amp;&amp; bun test src/main/layout; cd ../server &amp;&amp; bun test
+                    src/schema.test.ts src/rpc.test.ts</code
+                  >. Expected: FAIL.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Implement.</strong> Read every sibling's cell and span before
+                  turning the flow off, and put them back with <code>setGridChildPosition</code> and
+                  the span setters before placing the layer. A span needs the cells beside it to be
+                  free, so check the whole area first.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Describe it</strong>: &quot;Move one layer to a cell of its grid,
+                  span it over several, or align it in its cell, design files only (refused in
+                  FigJam, Slides and Dev Mode). Cells count from 0. Placing a layer stops the grid
+                  flowing its layers by itself (flowTurnedOff); the others keep their cells.&quot;
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 6: Run both suites</strong>, as in Task 2, Step 6. Expected: 0 fail.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 7: Commit</strong>
+                  <code>feat: place_in_grid moves and spans one layer</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-4">
+            <header>
+              <span class="tn">TASK 4</span>
+              <h3>Write a grid as code</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2027-01-02-newer-styling-requirements.html#R-STYLE-07"
+                title="A grid is a grid in code (must)"
+                >R-STYLE-07</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/src/codegen/tokens.ts</code> (the node type),
+                <code>server/src/codegen/css.ts</code>, <code>server/src/codegen/react.ts</code>
+              </li>
+              <li>Test: <code>server/src/codegen/codegen.test.ts</code></li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Consumes: <code>styles.autoLayout.grid</code> and <code>layout.grid</code> from Task
+                1.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests.</strong> For columns
+                  <code>[80, &quot;2fr&quot;, &quot;hug&quot;]</code>, gaps 12 and 8, flowing, with
+                  automatic rows:
+                </div>
+              </li>
+            </ul>
+            <pre><code>display: grid;
+grid-template-columns: 80px minmax(0, 2fr) fit-content(100%);
+column-gap: 12px;
+row-gap: 8px;</code></pre>
+            <p>
+              React and HTML:
+              <code
+                >grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] gap-x-[12px]
+                gap-y-[8px]</code
+              >. <code>grid-template-rows</code> and <code>grid-rows-[…]</code> appear only when
+              <code>autoRows</code> is false. A layer spanning two columns in a flowing grid gets
+              <code>grid-column: span 2</code> (<code>col-span-2</code>); in a manual grid, one at
+              row 0, column 1 gets <code>grid-column: 2 / span 2</code> and
+              <code>grid-row: 1</code> (<code>[grid-column:2_/_span_2] [grid-row:1]</code>). A grid
+              read by an older plugin has no <code>grid</code> field and gives
+              <code>display: grid</code> alone. Flex output is unchanged.
+            </p>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them.</strong> Run:
+                  <code>cd server &amp;&amp; bun test src/codegen</code>. Expected: FAIL,
+                  <code>flex-direction: row</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement.</strong> A layer's rule needs its parent's
+                  <code>flow</code>, so pass the parent down in both generators.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat(server): a grid is a grid in the code output</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-5">
+            <header>
+              <span class="tn">TASK 5</span>
+              <h3>Live check and ship</h3>
+              <span class="count">0/5 steps</span>
+            </header>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1:</strong> in DS, through a follower: turn a frame of six layers
+                  into three columns; fix its rows; change a gap; place and span one layer, and
+                  compare every other layer's cell before and after; every refusal; even and around
+                  spacing; then <code>get_node</code> and <code>get_design_context</code> in all
+                  formats.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2:</strong> compare the CSS with Figma's own
+                  <code>getCSSAsync()</code> for the same frame, a <code>hug</code> column included.
+                  If Figma writes <code>hug</code> another way, follow Figma and update Task 4's
+                  test.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3:</strong> render the HTML output in a browser beside Figma's
+                  picture of the grid, and save both to the previews folder.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4:</strong> record it, remove the test layers, update the README's
+                  row and tool count (104) and the agent guide.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: <code>finish-task</code></strong> for 0.20.0.
+                </div>
+              </li>
+            </ul>
+          </article>
+        </section>
+        <section>
+          <h2 id="acceptance">Acceptance</h2>
+          <ul>
+            <li>One call turns six cards into a three-column grid with every card in a cell.</li>
+            <li>Placing one layer never moves another.</li>
+            <li>The HTML output of a grid lays out as Figma's picture does.</li>
+          </ul>
+        </section>
+        <div class="pager">
+          <a href="01-effects-fills.html"><small>← Previous</small>1 · Effects and fills</a
+          ><a class="next" href="03-code-output.html"><small>Next →</small>3 · Code output</a>
+        </div>
+        <footer>
+          Source of truth: 02-grid.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2027-01-02-newer-styling</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

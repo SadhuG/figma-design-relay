@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Newer Figma styling: requirements · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 64px 32px 96px;
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 32px;
+        align-self: start;
+        font-size: 13px;
+      }
+      nav b {
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      nav a {
+        display: block;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 4px 0;
+        border-left: 2px solid var(--line);
+        padding-left: 12px;
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--sun);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 36px;
+        margin-bottom: 40px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 150px;
+        height: 75px;
+        border-radius: 150px 150px 0 0;
+        background: var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 42px;
+        line-height: 1.1;
+        margin: 12px 0;
+        max-width: 640px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 620px;
+        margin: 0;
+      }
+      .map {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 24px 24px 0;
+        margin: 0 0 8px;
+      }
+      .map h4 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      .map .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 18px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .col {
+        padding: 16px 12px 16px 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-content: flex-start;
+        min-height: 120px;
+      }
+      .dot {
+        font: 500 10px/1 var(--mono);
+        padding: 7px 7px;
+        color: var(--paper);
+        background: var(--ink);
+        text-decoration: none;
+        border-radius: 999px;
+      }
+      .d-must {
+        background: var(--sun);
+      }
+      .d-should {
+        background: var(--ink);
+      }
+      .d-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .colfoot {
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      .colfoot b {
+        display: block;
+      }
+      .colfoot span {
+        color: var(--muted);
+      }
+      .legend {
+        display: flex;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      h2 {
+        font-size: 26px;
+        margin: 64px 0 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3.plain {
+        font-size: 18px;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 760px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.86em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+      }
+      a {
+        color: var(--sun);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 12px 0 20px;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      .n {
+        text-align: right;
+        font-family: var(--mono);
+      }
+      .req {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 22px 26px 10px;
+        margin: 18px 0;
+      }
+      .req.p-must {
+        border-left-color: var(--sun);
+      }
+      .req.p-could {
+        border-left-color: var(--line);
+      }
+      .req header {
+        margin-bottom: 10px;
+      }
+      .rid {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .req h3 {
+        margin: 2px 0 10px;
+        font-size: 19px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+      }
+      .chip.rel {
+        background: var(--ink);
+        color: var(--paper);
+        border-color: var(--ink);
+      }
+      .p-must .chip.prio {
+        background: var(--sun);
+        color: var(--paper);
+        border-color: var(--sun);
+      }
+      .lab span {
+        display: inline-block;
+        font: 500 10px var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-right: 10px;
+        color: var(--set);
+      }
+      .lab-acceptance {
+        background: var(--well);
+        padding: 10px 14px;
+        max-width: none;
+      }
+      .lab-acceptance span {
+        color: var(--ok);
+      }
+      footer {
+        margin-top: 64px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--muted);
+      }
+      @media (max-width: 900px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+        }
+        .cols {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .bars {
+        border-top: 2px solid var(--ink);
+        padding: 8px 0 16px;
+      }
+      .bar {
+        margin: 18px 0;
+      }
+      .bar p {
+        margin: 0 0 6px;
+        font-size: 14px;
+        max-width: none;
+      }
+      .track {
+        position: relative;
+        height: 26px;
+        background: var(--well);
+      }
+      .track i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ink);
+      }
+      .track i.in {
+        background: var(--sun);
+      }
+      .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        margin-top: 6px;
+        font: 400 12px var(--mono);
+        color: var(--muted);
+      }
+      .key b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .key b.in {
+        color: var(--sun);
+      }
+      .req:target {
+        outline: 2px solid var(--sun);
+        outline-offset: 3px;
+      }
+      @media (max-width: 600px) {
+        .wrap {
+          padding: 40px 18px 64px;
+        }
+        h1 {
+          font-size: 32px;
+        }
+        .sun {
+          width: 90px;
+          height: 45px;
+        }
+        table {
+          display: block;
+          overflow-x: auto;
+        }
+      }
+
+      figure {
+        margin: 20px 0 28px;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid var(--line);
+      }
+      figcaption {
+        font-size: 14px;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      .loss {
+        display: grid;
+        grid-template-columns: minmax(150px, 1.5fr) repeat(3, 1fr);
+        gap: 4px;
+        border-top: 2px solid var(--ink);
+        padding: 14px 0 24px;
+        font-size: 14px;
+        align-items: center;
+      }
+      .loss b {
+        font-size: 13px;
+        font-weight: 500;
+        padding: 0 0 6px;
+      }
+      .loss i {
+        font: 500 12px var(--mono);
+        padding: 9px 10px;
+      }
+      .loss .c-y {
+        background: var(--well);
+        color: var(--ok);
+      }
+      .loss .c-n {
+        background: var(--sun);
+        color: var(--paper);
+      }
+      .loss .c-p {
+        background: repeating-linear-gradient(135deg, var(--well) 0 6px, var(--paper) 6px 12px);
+      }
+      .loss .c-x {
+        box-shadow: inset 0 0 0 1px var(--sun);
+        color: var(--sun);
+      }
+      .loss .c-na {
+        color: var(--set);
+      }
+      main {
+        min-width: 0;
+      }
+      @media (max-width: 600px) {
+        .loss {
+          grid-template-columns: 1fr 1fr 1fr;
+        }
+        .loss span {
+          grid-column: 1 / -1;
+          margin-top: 8px;
+        }
+        .loss > span:first-child {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>Contents</b><a href="#evidence">Purpose and evidence</a
+        ><a href="#map">Where styling is lost</a
+        ><a href="#R-STYLE-01">1. Nothing is left out without a word</a
+        ><a href="#R-STYLE-02">2. What was read can be written back</a
+        ><a href="#R-STYLE-03">3. A replaced list can be put back</a
+        ><a href="#R-STYLE-04">4. Patterns survive, and can be made</a
+        ><a href="#R-STYLE-05">5. A grid reads as a grid</a
+        ><a href="#R-STYLE-06">6. Grids and even spacing can be made</a
+        ><a href="#R-STYLE-07">7. A grid is a grid in code</a
+        ><a href="#R-STYLE-08">8. Code carries opacity, shadows and blurs</a
+        ><a href="#R-STYLE-09">9. Code says what it can't carry</a
+        ><a href="../plans/2027-01-02-newer-styling/00-overview.html">The plan</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Requirements · 2027-01-02</div>
+          <h1>Newer Figma styling</h1>
+          <p>
+            Baseline: 0.18.0. Status: first release approved by the user; grid and code output to
+            confirm with the plan.
+          </p>
+          <div class="sun"></div>
+        </div>
+        <h2 id="evidence">Purpose and evidence</h2>
+        <figure>
+          <img
+            src="../../reference/assets/2027-01-02-glass-lost-repro.png"
+            alt="Left: a glass card bends the stripes behind it. Right: the same card after its shadow was softened; the stripes run straight through, and the glass is gone."
+          />
+          <figcaption>
+            One edit to the shadow, sent the way an agent sends it. The reply read as a success.
+          </figcaption>
+        </figure>
+        <section class="map" id="map">
+          <h4>Where styling is lost today</h4>
+          <p class="k">
+            Baseline 0.18.0. Release 1 fixes reading and editing, release 2 fixes grids, release 3
+            fixes code.
+          </p>
+          <div class="loss">
+            <span></span><b>An agent reads it</b><b>It survives an edit</b><b>It reaches the code</b
+            ><span>Shadow, plain blur</span><i class="c-y">kept</i><i class="c-y">kept</i
+            ><i class="c-n">lost</i><span>Glass, noise, texture</span><i class="c-n">lost</i
+            ><i class="c-n">lost</i><i class="c-x">not named</i><span>Progressive blur</span
+            ><i class="c-p">partly</i><i class="c-p">partly</i><i class="c-x">not named</i
+            ><span>Hidden or variable-bound effect</span><i class="c-n">lost</i
+            ><i class="c-n">lost</i><i class="c-na">n/a</i><span>Pattern fill</span
+            ><i class="c-n">lost</i><i class="c-p">partly</i><i class="c-x">not named</i
+            ><span>Grid auto layout</span><i class="c-p">partly</i><i class="c-na">can't set</i
+            ><i class="c-n">lost</i><span>See-through fill</span><i class="c-y">kept</i
+            ><i class="c-y">kept</i><i class="c-n">lost</i>
+          </div>
+        </section>
+        <p>
+          Figma has gained effects, fills and a grid layout that the relay does not know. It leaves
+          them out of what it reads without saying so, and an agent that writes back what it read
+          deletes them.
+        </p>
+        <p>
+          <b>Reproduced</b> on the released build (0.18.0, commit <code>dad8731</code>, scratch file
+          DS, 2027-01-02): a card held <code>GLASS</code> and <code>DROP_SHADOW</code>.
+          <code>get_node</code> listed the shadow only. Sending that list back through
+          <code>set_effects</code> with a softer shadow left <code>DROP_SHADOW</code> alone, and the
+          reply read as a success.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>In Figma</th>
+              <th>What the relay does today</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Glass, noise, texture and shader effects</td>
+              <td>Left out of reads; <code>set_effects</code> can't write them</td>
+            </tr>
+            <tr>
+              <td>Progressive blur</td>
+              <td>Read as a plain blur, and written back as one</td>
+            </tr>
+            <tr>
+              <td>Hidden effects, and variables bound to an effect</td>
+              <td>Left out of the effects list, so a rewrite drops them</td>
+            </tr>
+            <tr>
+              <td>Pattern, video and shader fills</td>
+              <td>Left out of reads</td>
+            </tr>
+            <tr>
+              <td>A kept pattern fill, when another fill is changed</td>
+              <td>
+                <code>create_image</code> and <code>bind_variables</code> use a setter Figma refuses
+                for it
+              </td>
+            </tr>
+            <tr>
+              <td>Grid auto layout</td>
+              <td>Read as <code>GRID</code> with no rows, columns or cells; can't be written</td>
+            </tr>
+            <tr>
+              <td>"Space evenly" and "space around"</td>
+              <td>Read, but can't be written</td>
+            </tr>
+            <tr>
+              <td>A grid, as code</td>
+              <td>Written as a flex row</td>
+            </tr>
+            <tr>
+              <td>A 12% white fill with a shadow, as code</td>
+              <td><code>background: #ffffff</code>, with no opacity and no shadow</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 class="plain">What Figma really accepts</h3>
+        <p>Measured in the same session. Where the typings (1.142.0) disagree, these win.</p>
+        <ul>
+          <li>
+            Noise refuses <code>blendMode</code>, which the typings list.
+            <code>MULTITONE</code> needs <code>color</code> as well as <code>opacity</code>.
+          </li>
+          <li>One glass effect per layer, else an error. Two textures silently become one.</li>
+          <li>
+            Refraction, dispersion, light intensity and noise density run 0 to 1 and are refused
+            outside it. Glass <code>depth</code> and <code>noiseSize</code> over 100 are silently
+            cut to 100.
+          </li>
+          <li>
+            <code>boundVariables</code> inside a written effect is kept. Writing effects unlinks the
+            effect style.
+          </li>
+          <li>
+            <code>fills = …</code> refuses a list with a <code>PATTERN</code> in it;
+            <code>setFillsAsync</code> takes it. Patterns also carry <code>verticalAlignment</code>,
+            which the typings leave out. A missing source layer throws an error with no message.
+          </li>
+          <li>
+            A frame turned into a grid is 2 × 2 with its layers in no cell (<code>-1,-1</code>)
+            until <code>gridItemsPositioning</code> is <code>ROW_AUTO_FLOW</code>. Going back to
+            <code>MANUAL</code> takes every layer out of its cell again.
+          </li>
+          <li>
+            In a grid, <code>primaryAxisAlignItems</code> must be <code>MIN</code>, wrap is refused,
+            and <code>itemSpacing</code> has no effect. The number of rows can't be set while
+            <code>gridAutoTracks</code> is <code>ROWS</code>.
+          </li>
+          <li>
+            <code>gridColumnSizes = [...]</code> works when its length equals the column count.
+          </li>
+          <li>
+            Figma's own CSS: a blur of 10 is <code>blur(5px)</code>; effects are listed last to
+            first; text gets <code>text-shadow</code> without spread; glass gets no CSS; a flexible
+            track is <code>minmax(0, 1fr)</code>.
+          </li>
+        </ul>
+        <p>
+          <b>Out of scope:</b> shader fills as a new tool (no shader is available to test one), 3D
+          transforms, Draw brushes, editing one effect in place, colour spaces,
+          <code>justify-content</code> in code output, and a video fill's own tool.
+        </p>
+        <h2>Requirements</h2>
+        <article class="req p-must" id="R-STYLE-01">
+          <header>
+            <span class="rid">R-STYLE-01</span>
+            <h3>Nothing is left out without a word</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            Every read reports every effect on a layer, hidden ones marked
+            <code>visible: false</code>, and every visible fill and stroke. A kind the relay does
+            not know is still listed, by its type and <code>unsupported: true</code>.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-02">
+          <header>
+            <span class="rid">R-STYLE-02</span>
+            <h3>What was read can be written back</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            <code>set_effects</code>, <code>create_effect_style</code> and
+            <code>update_style</code> take every effect in the shape <code>get_node</code> gives it,
+            variables included. Reading a layer's effects and writing them back leaves the layer as
+            it was. Values Figma would silently cut or merge are refused, before anything changes.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-03">
+          <header>
+            <span class="rid">R-STYLE-03</span>
+            <h3>A replaced list can be put back</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            <code>set_effects</code> answers with <code>previousEffects</code>, in the shape it
+            accepts, and <code>previousStyleId</code> when it unlinked a style.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-04">
+          <header>
+            <span class="rid">R-STYLE-04</span>
+            <h3>Patterns survive, and can be made</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            A tool that keeps a layer's other fills keeps a pattern too.
+            <code>set_pattern_fill</code> fills or strokes layers with a repeating layer, and
+            answers with what it replaced.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-05">
+          <header>
+            <span class="rid">R-STYLE-05</span>
+            <h3>A grid reads as a grid</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>Reads give a grid's columns, rows, gaps and flow, and each layer's cell and span.</p>
+        </article>
+        <article class="req p-must" id="R-STYLE-06">
+          <header>
+            <span class="rid">R-STYLE-06</span>
+            <h3>Grids and even spacing can be made</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            <code>set_auto_layout</code> makes and changes grids, and sets
+            <code>SPACE_EVENLY</code> and <code>SPACE_AROUND</code>.
+            <code>place_in_grid</code> moves a layer to a cell or spans it, and never moves the
+            others. A refused call changes nothing.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-07">
+          <header>
+            <span class="rid">R-STYLE-07</span>
+            <h3>A grid is a grid in code</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            <code>get_design_context</code> writes CSS grid, and its Tailwind form, for a grid and
+            its layers.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-08">
+          <header>
+            <span class="rid">R-STYLE-08</span>
+            <h3>Code carries opacity, shadows and blurs</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>
+            Reference code has a fill's opacity, and shadows and blurs as Figma's own CSS has them.
+          </p>
+        </article>
+        <article class="req p-must" id="R-STYLE-09">
+          <header>
+            <span class="rid">R-STYLE-09</span>
+            <h3>Code says what it can't carry</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span>
+            </div>
+          </header>
+          <p>An effect or fill with no CSS match is named in a comment beside its layer.</p>
+        </article>
+        <footer>Source: 2027-01-02-newer-styling-requirements.md</footer>
+      </main>
+    </div>
+  </body>
+</html>
