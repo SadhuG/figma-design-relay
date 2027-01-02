@@ -1,0 +1,124 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { toolInputSchemas } from "../../../../server/src/schema";
+import { serializeEffects } from "../node-fields";
+import { buildEffect, setEffects } from "./effects";
+
+type EffectInput = Parameters<typeof buildEffect>[0];
+
+const black = { r: 0, g: 0, b: 0, a: 0.4 };
+const white = { r: 1, g: 1, b: 1, a: 0.5 };
+const alias = { type: "VARIABLE_ALIAS", id: "VariableID:1:2" };
+const noise = { type: "NOISE", visible: true, color: black, noiseSize: 2, density: 0.5 };
+const glass = {
+  type: "GLASS",
+  visible: true,
+  radius: 6,
+  depth: 40,
+  refraction: 0.9,
+  dispersion: 0.3,
+  lightIntensity: 0.8,
+  lightAngle: 45,
+};
+const shadow = {
+  type: "DROP_SHADOW",
+  visible: true,
+  color: black,
+  offset: { x: 0, y: 4 },
+  radius: 8,
+  spread: 1,
+  blendMode: "MULTIPLY",
+};
+
+// As Figma holds them, without the fields a read leaves unsaid.
+const IN_FIGMA: [string, object][] = [
+  ["a drop shadow", shadow],
+  ["a shadow cut out by its layer", { ...shadow, showShadowBehindNode: false }],
+  ["an inner shadow", { ...shadow, type: "INNER_SHADOW" }],
+  ["a blur", { type: "LAYER_BLUR", blurType: "NORMAL", visible: true, radius: 8 }],
+  [
+    "a bound blur",
+    {
+      type: "BACKGROUND_BLUR",
+      blurType: "NORMAL",
+      visible: true,
+      radius: 8,
+      boundVariables: { radius: alias },
+    },
+  ],
+  [
+    "a progressive blur",
+    {
+      type: "LAYER_BLUR",
+      blurType: "PROGRESSIVE",
+      visible: true,
+      startRadius: 0,
+      radius: 20,
+      startOffset: { x: 0.5, y: 0 },
+      endOffset: { x: 0.5, y: 1 },
+    },
+  ],
+  ["one-colour noise", { ...noise, noiseType: "MONOTONE", noiseSizeVector: { x: 2, y: 5 } }],
+  ["duotone noise", { ...noise, noiseType: "DUOTONE", secondaryColor: white }],
+  ["multitone noise", { ...noise, noiseType: "MULTITONE", opacity: 0.5 }],
+  ["texture", { type: "TEXTURE", visible: true, noiseSize: 3, radius: 10, clipToShape: true }],
+  ["glass", glass],
+  ["hidden glass", { ...glass, visible: false }],
+  ["a shader", { type: "SHADER", visible: true, id: "S:1", properties: { "1:0": 0.5 } }],
+];
+
+test.each(IN_FIGMA)("%s is written back as it was read", (_name, effect) => {
+  const read = serializeEffects([effect as Effect]);
+  const sent = toolInputSchemas.set_effects.parse({ nodeId: "1:1", effects: read });
+  expect(buildEffect(sent.effects[0]) as object).toEqual(effect);
+});
+
+test("multitone noise needs no colour", () => {
+  const { color: _color, ...rest } = noise;
+  const effect = { ...rest, noiseType: "MULTITONE", opacity: 0.5 } as EffectInput;
+  expect(buildEffect(effect)).toMatchObject({ color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 0.5 });
+});
+
+let node: Record<string, unknown>;
+
+beforeEach(() => {
+  node = { id: "1:1", type: "FRAME", name: "Card", effects: [glass, shadow], effectStyleId: "" };
+  Object.assign(globalThis, { figma: { getNodeByIdAsync: async () => node } });
+});
+
+afterEach(() => {
+  Reflect.deleteProperty(globalThis, "figma");
+});
+
+test("set_effects returns what it replaced, ready to send back", async () => {
+  node.effectStyleId = "S:1,";
+  // Figma unlinks the style as it takes the effects.
+  let held = node.effects;
+  Object.defineProperty(node, "effects", {
+    get: () => held,
+    set: (value) => {
+      held = value;
+      node.effectStyleId = "";
+    },
+  });
+  const [read, kept] = serializeEffects([glass, shadow] as Effect[]);
+  const reply = await setEffects({
+    nodeIds: ["1:1"],
+    params: { effects: [{ ...kept, radius: 20 } as EffectInput] },
+  });
+  expect(reply).toEqual({
+    nodeId: "1:1",
+    nodeName: "Card",
+    applied: { count: 1 },
+    previousEffects: [read, kept],
+    previousStyleId: "S:1,",
+  });
+  expect(held).toEqual([{ ...shadow, radius: 20 }]);
+
+  const undo = toolInputSchemas.set_effects.parse({
+    nodeId: "1:1",
+    effects: reply.previousEffects,
+  });
+  const again = await setEffects({ nodeIds: ["1:1"], params: undo });
+  expect(held).toEqual([glass, shadow]);
+  expect(again).not.toHaveProperty("previousStyleId");
+});

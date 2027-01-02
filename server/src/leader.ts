@@ -25,6 +25,7 @@ import {
   fileOfError,
   GUARDED_RPC_PATH,
   GUARDED_RPC_PATH_0_15_2,
+  GUARDED_RPC_PATH_0_19,
   isBlankFileKey,
   isReservedRelayKey,
   LOOPBACK_HOST,
@@ -41,6 +42,7 @@ const RPC_PATHS = [
   "/rpc",
   GUARDED_RPC_PATH,
   GUARDED_RPC_PATH_0_15_2,
+  GUARDED_RPC_PATH_0_19,
   PINNED_RPC_PATH,
   RPC_JOBS_PATH,
 ];

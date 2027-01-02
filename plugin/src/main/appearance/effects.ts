@@ -1,31 +1,78 @@
 import { getSceneNodeById } from "../figma/lookup";
+import { serializeEffects } from "../node-fields";
 import type { OperationInput } from "../registry";
+import { compact, pick, str } from "../util";
 import { parseHexColor } from "./colors";
 
 type EffectInput = OperationInput<"set_effects">["params"]["effects"][number];
 
-/** The schema checks each effect's shadow or blur shape; the throws narrow its looser type. */
-export const buildEffect = (effect: EffectInput, i: number): Effect => {
-  const { type, radius, visible = true } = effect;
-  if (radius === undefined) {
-    throw new Error(`effects[${i}].radius must be a number`);
-  }
-  if (type === "LAYER_BLUR" || type === "BACKGROUND_BLUR") {
-    return { type, blurType: "NORMAL", radius, visible };
-  }
-  const { color, offset } = effect;
-  if (color === undefined || offset === undefined) {
-    throw new Error(`effects[${i}]: shadows need color and offset`);
-  }
+type Fields = Omit<EffectInput, "type" | "visible" | "boundVariables">;
+
+const rgba = (hex = "#000000", a = 1): RGBA => ({ ...parseHexColor(hex), a });
+
+/** What each kind of effect is in Figma. The schema has checked that what it needs is there. */
+const FIGMA_FIELDS: Record<EffectInput["type"], (effect: Fields) => object> = {
+  DROP_SHADOW: (effect) => ({
+    ...shadowFields(effect),
+    ...(effect.showShadowBehindNode !== undefined && {
+      showShadowBehindNode: effect.showShadowBehindNode,
+    }),
+  }),
+  INNER_SHADOW: (effect) => shadowFields(effect),
+  LAYER_BLUR: (effect) => blurFields(effect),
+  BACKGROUND_BLUR: (effect) => blurFields(effect),
+  NOISE: (effect) => {
+    const { noiseType, noiseSize, density, color, secondaryColor, opacity } = effect;
+    const own = { noiseType, noiseSize, density, ...sizePerAxis(effect) };
+    if (noiseType === "MULTITONE") {
+      return { ...own, opacity, color: rgba(color, effect.colorOpacity) };
+    }
+    const second = noiseType === "DUOTONE" && {
+      secondaryColor: rgba(secondaryColor, effect.secondaryOpacity),
+    };
+    return { ...own, color: rgba(color, opacity), ...second };
+  },
+  TEXTURE: (effect) => ({
+    ...pick(effect, "noiseSize", "radius", "clipToShape"),
+    ...sizePerAxis(effect),
+  }),
+  GLASS: (effect) =>
+    pick(effect, "radius", "depth", "refraction", "dispersion", "lightIntensity", "lightAngle"),
+  SHADER: ({ id, properties }) => compact({ id, properties }),
+};
+
+const shadowFields = ({ color, opacity, offset, radius, spread, blendMode }: Fields) => ({
+  color: rgba(color, opacity),
+  offset,
+  radius,
+  spread: spread ?? 0,
+  blendMode: blendMode ?? "NORMAL",
+});
+
+const blurFields = (effect: Fields) =>
+  effect.blurType === "PROGRESSIVE"
+    ? pick(effect, "blurType", "startRadius", "radius", "startOffset", "endOffset")
+    : { blurType: "NORMAL", radius: effect.radius };
+
+const sizePerAxis = ({ noiseSizeVector }: Fields) => compact({ noiseSizeVector });
+
+/** An effect as Figma takes it, from the shape `serializeEffects` gives. */
+export const buildEffect = ({
+  type,
+  visible = true,
+  boundVariables,
+  ...fields
+}: EffectInput): Effect => {
+  const bound = Object.entries(boundVariables ?? {}).map(([field, id]) => [
+    field,
+    { type: "VARIABLE_ALIAS", id },
+  ]);
   return {
     type,
-    color: { ...parseHexColor(color), a: effect.opacity ?? 1 },
-    offset,
-    radius,
-    spread: effect.spread ?? 0,
     visible,
-    blendMode: effect.blendMode ?? "NORMAL",
-  };
+    ...FIGMA_FIELDS[type](fields),
+    ...(bound.length > 0 && { boundVariables: Object.fromEntries(bound) }),
+  } as Effect;
 };
 
 export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effects">) => {
@@ -40,11 +87,16 @@ export const setEffects = async ({ nodeIds, params }: OperationInput<"set_effect
   }
 
   const built = params.effects.map(buildEffect);
+  const previousEffects = serializeEffects(node.effects);
+  // Writing effects unlinks the style.
+  const previousStyleId = ("effectStyleId" in node && str(node.effectStyleId)) || undefined;
   node.effects = built;
 
   return {
     nodeId: node.id,
     nodeName: node.name,
     applied: { count: built.length },
+    previousEffects,
+    ...(previousStyleId && { previousStyleId }),
   };
 };

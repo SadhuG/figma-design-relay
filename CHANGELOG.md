@@ -22,6 +22,27 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-02
+
+Glass stays when an agent edits the shadow.
+
+### Added
+
+- `set_effects`, `create_effect_style` and `update_style` take noise, texture, glass, progressive blurs
+  and shaders already in the file, and variables inside an effect.
+- `set_effects` returns `previousEffects`, which it accepts back, and `previousStyleId` when it
+  unlinked an effect style.
+
+### Fixed
+
+- Reads left out glass, noise, texture and shader effects, hidden effects, the variables in an effect,
+  and pattern, video and shader fills, and gave a progressive blur as a plain one. An agent that
+  changed one effect and sent the list back deleted the others. All of them are now listed, and a kind the
+  relay doesn't know comes as its type and `unsupported: true`.
+- Values Figma would silently change, such as a glass depth over 100 or a second texture, are refused
+  with the field named.
+- In code output, a pattern, video or shader fill no longer hides the colour beside it.
+
 ## [0.18.0] - 2027-01-02
 
 Look things up without a script.
@@ -913,7 +934,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...v0.16.0

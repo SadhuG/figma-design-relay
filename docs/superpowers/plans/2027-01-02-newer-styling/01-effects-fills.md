@@ -149,7 +149,7 @@ appear in `fills`; a hidden pattern does not; a layer with one plain shadow read
 - Produces: `buildEffect(effect: EffectInput, index: number): Effect` for every kind; `set_effects` answers
   `{ nodeId, nodeName, applied: { count }, previousEffects, previousStyleId? }`.
 
-- [ ] **Step 1: Write the failing round-trip test** in `effects.test.ts`. For one Figma effect of every kind in
+- [x] **Step 1: Write the failing round-trip test** in `effects.test.ts`. For one Figma effect of every kind in
       the table, one with `boundVariables.radius` and one hidden:
 
 ```ts
@@ -160,28 +160,28 @@ The fixtures are Figma's own objects without `propertyMetadata`, an empty `bound
 `noiseSizeVector` whose sides match, or `showShadowBehindNode: true`. Noise fixtures have no `blendMode`:
 Figma refuses it.
 
-- [ ] **Step 2: Write the failing reply test**: on a layer holding glass and a shadow with effect style `S:1`,
+- [x] **Step 2: Write the failing reply test**: on a layer holding glass and a shadow with effect style `S:1`,
       writing the shadow alone answers `previousEffects` with both, glass first, and `previousStyleId: "S:1"`;
       a layer with no style has no `previousStyleId`; the reply's `previousEffects` is accepted by
       `set_effects`'s schema.
-- [ ] **Step 3: Write the failing schema tests.** Each is refused, for all three tools, with a message at
+- [x] **Step 3: Write the failing schema tests.** Each is refused, for all three tools, with a message at
       `effects[i].<field>`: glass without `refraction`; `refraction: 1.2`; `depth: 101`
       (`Figma cuts this to 100`); `noiseSize: 101`; duotone without `secondaryColor`; a progressive blur without
       `endOffset`; an unknown type. Two glass effects are refused with `A layer takes one GLASS effect`, and
       two textures with `A layer takes one TEXTURE effect`. Today's four kinds still pass as they are, and
       an effect with every field survives the follower hop (`rpc.test.ts`).
-- [ ] **Step 4: Run them.** Run: `cd plugin && bun test src/main/appearance src/main/styles; cd ../server && bun test src/schema.test.ts src/rpc.test.ts`.
+- [x] **Step 4: Run them.** Run: `cd plugin && bun test src/main/appearance src/main/styles; cd ../server && bun test src/schema.test.ts src/rpc.test.ts`.
       Expected: FAIL.
-- [ ] **Step 5: Implement.** Keep one flat object in the schema, as now, with the needed fields per type in
+- [x] **Step 5: Implement.** Keep one flat object in the schema, as now, with the needed fields per type in
       `checkEffects`. Run `checkEffects` for `create_effect_style` and `update_style` too. A `boundVariables`
       id becomes `{ type: "VARIABLE_ALIAS", id }`.
-- [ ] **Step 6: Rewrite the description.** `set_effects` begins: "Replace a layer's whole effects list:
+- [x] **Step 6: Rewrite the description.** `set_effects` begins: "Replace a layer's whole effects list:
       shadows, blurs (progressive too), noise, texture, glass and shaders already in the file." Then: "To
       change one effect, read them with get_node, change that entry and send all of them back: an effect you
       leave out is removed. Returns previousEffects, which this tool accepts, to undo it."
-- [ ] **Step 7: Run both suites.** Run: `cd plugin && bun run typecheck && bun test; cd ../server && bun run build && bun test`.
+- [x] **Step 7: Run both suites.** Run: `cd plugin && bun run typecheck && bun test; cd ../server && bun run build && bun test`.
       Expected: 0 fail.
-- [ ] **Step 8: Commit** `fix: set_effects takes every effect a read returns`.
+- [x] **Step 8: Commit** `fix: set_effects takes every effect a read returns`.
 
 ### Task 3: Keep and make patterns [R-STYLE-04]
 

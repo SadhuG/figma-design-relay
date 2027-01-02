@@ -52,3 +52,19 @@ test("only a stroke weight for one side needs a plugin that knows the sides", ()
   expect(requiredFeature("set_stroke_properties", { strokeWeight: 2 })).toBeUndefined();
   expect(requiredFeature("set_solid_fill", { strokeTopWeight: 1 })).toBeUndefined();
 });
+
+test("an effect that older releases would change or drop needs 0.19", () => {
+  const blur = { type: "LAYER_BLUR", radius: 4 };
+  const needs = (type: string, effect: object) =>
+    requiredFeature(type, { effects: [blur, effect] });
+  for (const tool of ["set_effects", "create_effect_style", "update_style"]) {
+    expect(needs(tool, { ...blur, blurType: "PROGRESSIVE", startRadius: 0 })).toBe("newerEffects");
+    expect(needs(tool, { ...blur, boundVariables: { radius: "VariableID:1:2" } })).toBe(
+      "newerEffects"
+    );
+    expect(needs(tool, { type: "DROP_SHADOW", showShadowBehindNode: false })).toBe("newerEffects");
+    expect(needs(tool, { type: "GLASS" })).toBe("newerEffects");
+    expect(needs(tool, { type: "DROP_SHADOW", visible: false, spread: 1 })).toBeUndefined();
+    expect(requiredFeature(tool, {})).toBeUndefined();
+  }
+});

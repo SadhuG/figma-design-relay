@@ -53,6 +53,10 @@ export const RELAY_FEATURES = {
     since: "0.15.2",
     what: "replace existing files (save_screenshots overwrite)",
   },
+  newerEffects: {
+    since: "0.19.0",
+    what: "write glass, noise, texture, shader and progressive blur effects, variables inside an effect, or showShadowBehindNode",
+  },
 } as const;
 
 export type RelayFeature = keyof typeof RELAY_FEATURES;
@@ -76,6 +80,14 @@ export function hasImageTable(layers: unknown): boolean {
   return !!table && typeof table === "object" && Object.keys(table).length > 0;
 }
 
+const OLDER_EFFECTS = ["DROP_SHADOW", "INNER_SHADOW", "LAYER_BLUR", "BACKGROUND_BLUR"];
+/** Whether 0.18 would refuse an effect or, worse, write it without a part it doesn't know. */
+const isNewerEffect = (effect: Record<string, unknown> | null): boolean =>
+  !OLDER_EFFECTS.includes(String(effect?.type)) ||
+  effect?.blurType === "PROGRESSIVE" ||
+  effect?.boundVariables !== undefined ||
+  effect?.showShadowBehindNode !== undefined;
+
 /** The newer parameter a plugin call carries that an older plugin would drop, if any. */
 export function requiredFeature(
   requestType: string,
@@ -97,6 +109,12 @@ export function requiredFeature(
         (side) => params[`stroke${side}Weight`] !== undefined
       )
         ? "sideStrokes"
+        : undefined;
+    case "set_effects":
+    case "create_effect_style":
+    case "update_style":
+      return Array.isArray(params.effects) && params.effects.some(isNewerEffect)
+        ? "newerEffects"
         : undefined;
     case "save_screenshots":
       return Array.isArray(params.items) && params.items.some((item) => item?.overwrite === true)
