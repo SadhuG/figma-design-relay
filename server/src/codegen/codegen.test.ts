@@ -67,7 +67,7 @@ test("layout: uneven padding, rows, fill sizing, and pixels rounded to two decim
 describe("a grid", () => {
   const grid = {
     columns: [80, "2fr", "hug"],
-    rows: ["1fr", "1fr"],
+    rows: ["hug", "hug"],
     columnGap: 12,
     rowGap: 8,
     flow: "AUTO",
@@ -82,7 +82,7 @@ describe("a grid", () => {
   const css = (fields: object) => code(fields, undefined, "css").map((line) => line.trim());
   const classes = (line: string) => /class(?:Name)?="(.*?)"/.exec(line)?.[1];
 
-  test("has its tracks and gaps; rows that Figma adds by itself go unsaid", () => {
+  test("has its tracks and gaps; rows that fit their content go unsaid", () => {
     expect(css(box())).toEqual([
       ".box {",
       "display: grid;",
@@ -94,6 +94,17 @@ describe("a grid", () => {
     const names = "grid grid-cols-[80px_minmax(0,2fr)_fit-content(100%)] gap-x-[12px] gap-y-[8px]";
     expect(classes(code(box())[0])).toBe(names);
     expect(classes(code(box(), undefined, "html")[0])).toBe(names);
+  });
+
+  // Left unsaid, a browser sizes each by its content, and Figma shares the height between them.
+  test("whose rows Figma adds says how tall each new one is", () => {
+    const shared = box({ rows: ["1fr", "1fr", "1fr"] });
+    expect(css(shared)).toContain("grid-auto-rows: minmax(0, 1fr);");
+    expect(classes(code(shared)[0])).toContain(" auto-rows-[minmax(0,1fr)] ");
+    expect(css(box({ rows: [80, 80] }))).toContain("grid-auto-rows: 80px;");
+    const mixed = css(box({ rows: [80, "hug"] }));
+    expect(mixed).toContain("grid-template-rows: 80px fit-content(100%);");
+    expect(mixed.join()).not.toContain("auto-rows");
   });
 
   test("has its rows when they are fixed, and no gap of 0", () => {

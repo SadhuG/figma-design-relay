@@ -39,7 +39,10 @@ export function gridDeclarations(grid: SerializedGrid | undefined): Declaration[
   if (!grid) return [];
   const { columns, rows, columnGap, rowGap, autoRows } = grid;
   const out: Declaration[] = [["grid-template-columns", columns.map(trackOf).join(" ")]];
-  if (!autoRows) out.push(["grid-template-rows", rows.map(trackOf).join(" ")]);
+  const oneSize = autoRows && new Set(rows).size === 1;
+  // Rows that Figma adds and that fit their content are what CSS does by itself.
+  if (oneSize && rows[0] !== "hug") out.push(["grid-auto-rows", trackOf(rows[0])]);
+  if (!oneSize) out.push(["grid-template-rows", rows.map(trackOf).join(" ")]);
   if (columnGap) out.push(["column-gap", px(columnGap)]);
   if (rowGap) out.push(["row-gap", px(rowGap)]);
   return out;
@@ -73,6 +76,7 @@ export function cellDeclarations(
 const CLASSES: Record<string, string> = {
   "grid-template-columns": "grid-cols-",
   "grid-template-rows": "grid-rows-",
+  "grid-auto-rows": "auto-rows-",
   "column-gap": "gap-x-",
   "row-gap": "gap-y-",
   "justify-self": "justify-self-",
